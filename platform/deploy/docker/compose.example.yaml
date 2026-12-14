@@ -1,0 +1,46 @@
+# coordd over TLS plus its PostgreSQL database. Copy to compose.yaml in this folder, create ./secrets
+# (never committed; see "Run it on a LAN host" in the README), then:  docker compose up -d --build
+name: relay-desk
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${RELAY_DB_NAME:-agent_memory}
+      POSTGRES_USER: ${RELAY_DB_USER:-agent_memory}
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg-password
+    volumes:
+      - relay-db:/var/lib/postgresql/data
+      - ./secrets/pg-password:/run/secrets/pg-password:ro
+    networks: [private]
+    restart: unless-stopped
+  coordd:
+    build:
+      context: ../../..
+      dockerfile: platform/deploy/docker/Dockerfile
+    environment:
+      COORD_SETTINGS_FILE: /run/secrets/relay.json
+      COORD_AUTO_MIGRATE: "1"
+      # Optional unauthenticated LAN mode; read "Security model" in the README before turning it on.
+      COORD_LAN_DECLARED_IDENTITY: ${COORD_LAN_DECLARED_IDENTITY:-0}
+      COORD_LAN_ALLOWED_SOURCES: ${COORD_LAN_ALLOWED_SOURCES:-}
+    volumes:
+      - ./secrets/relay.json:/run/secrets/relay.json:ro
+      - ./secrets/relay.crt:/run/secrets/relay.crt:ro
+      - ./secrets/relay.key:/run/secrets/relay.key:ro
+    ports:
+      # Loopback by default. Publish on a LAN address only with the TLS certificate pinned on every client.
+      - "${RELAY_PUBLISH_ADDRESS:-127.0.0.1}:27831:27831"
+    networks: [private, edge]
+    read_only: true
+    tmpfs: ["/tmp:size=32m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 384m
+    depends_on: [db]
+    restart: unless-stopped
+networks:
+  private:
+    internal: true
+  edge: {}
+volumes:
+  relay-db: {}

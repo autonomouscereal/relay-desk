@@ -1,0 +1,61 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<python> <relay-root>/platform/integrations/codex/relay_hook.py --event SessionStart",
+            "statusMessage": "Starting Relay Desk attended session..."
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<python> <relay-root>/platform/integrations/codex/hook_fanout.py --event PostToolUse",
+            "statusMessage": "Filing memory and refreshing Relay Desk presence..."
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<python> <relay-root>/platform/integrations/codex/hook_fanout.py --event UserPromptSubmit",
+            "statusMessage": "Filing prompt and checking Relay Desk coordination..."
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<python> <relay-root>/platform/integrations/codex/hook_fanout.py --event Stop",
+            "statusMessage": "Finalizing memory and refreshing Relay Desk inbox..."
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<python> <relay-root>/platform/integrations/codex/relay_hook.py --event SessionEnd",
+            "timeout": 3,
+            "statusMessage": "Ending Relay Desk attended session..."
+          }
+        ]
+      }
+    ]
+  }
+}

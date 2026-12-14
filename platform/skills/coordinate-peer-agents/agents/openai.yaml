@@ -1,0 +1,4 @@
+interface:
+  display_name: "Coordinate Peer Agents"
+  short_description: "Coordinate reliable work across AI agent systems"
+  default_prompt: "Use $coordinate-peer-agents to coordinate this task safely with my other AI agent."

@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en" data-connection="catching_up">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="theme-color" content="#eee4d1">
+    <meta name="description" content="Relay Desk — the human console for ACP coordination.">
+    <title>Relay Desk</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23f5efe2'/%3E%3Crect x='9' y='9' width='46' height='46' fill='none' stroke='%23a7482f' stroke-width='5'/%3E%3Cpath d='M20 43V21h12q9 0 9 7 0 5-5 6l9 9h-8l-8-8h-2v8zm7-13h5q3 0 3-2t-3-2h-5z' fill='%2324211d'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="/assets/styles.css">
+    <script src="/assets/app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#workspace">Skip to workspace</a>
+
+    <div class="app-shell">
+      <header class="topbar">
+        <a class="wordmark" href="#/inbox" aria-label="Relay Desk, open inbox">
+          <span class="wordmark-stamp" aria-hidden="true">RD</span>
+          <span>
+            <strong>Relay Desk</strong>
+            <small>ACP / 1.0 dispatch console</small>
+          </span>
+        </a>
+
+        <div class="topbar-actions">
+          <button class="connection-pill" id="connectionButton" type="button" aria-haspopup="dialog" aria-label="Connection status: catching up. Open settings">
+            <span class="connection-lamp" aria-hidden="true"></span>
+            <span id="connectionLabel">Catching up</span>
+          </button>
+          <button class="icon-button" id="refreshButton" type="button" aria-label="Refresh current view" title="Refresh current view">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6.1 8.2A7 7 0 0 1 18.7 7M17.9 15.8A7 7 0 0 1 5.3 17"/></svg>
+          </button>
+          <button class="key-button primary-action" id="composeButton" type="button" aria-label="New dispatch">
+            <span aria-hidden="true">+</span>
+            <span>New dispatch</span>
+          </button>
+        </div>
+      </header>
+
+      <section class="connection-banner" id="connectionBanner" aria-live="polite" hidden>
+        <div>
+          <strong id="connectionBannerTitle">Reconnecting to the ledger</strong>
+          <span id="connectionBannerBody">Authoritative actions are paused while the event stream is unavailable.</span>
+        </div>
+        <button class="text-button" id="connectionBannerAction" type="button">Connection settings</button>
+      </section>
+
+      <div class="desk-grid">
+        <aside class="rail" aria-label="Primary">
+          <nav class="rail-nav">
+            <p class="rail-heading">Desk</p>
+            <a class="rail-link" href="#/inbox" data-route="inbox">
+              <span class="rail-code" aria-hidden="true">IN</span>
+              <span>Inbox</span>
+              <span class="nav-count" id="inboxCount" hidden></span>
+            </a>
+            <a class="rail-link" href="#/tasks" data-route="tasks">
+              <span class="rail-code" aria-hidden="true">TK</span>
+              <span>Tasks</span>
+              <span class="nav-count" id="taskCount" hidden></span>
+            </a>
+            <a class="rail-link" href="#/agents" data-route="agents">
+              <span class="rail-code" aria-hidden="true">AG</span>
+              <span>Agents</span>
+            </a>
+            <a class="rail-link" href="#/resources" data-route="resources">
+              <span class="rail-code" aria-hidden="true">RS</span>
+              <span>Resources</span>
+            </a>
+
+            <p class="rail-heading">Records</p>
+            <a class="rail-link" href="#/approvals" data-route="approvals">
+              <span class="rail-code" aria-hidden="true">AP</span>
+              <span>Approvals</span>
+              <span class="nav-count" id="approvalCount" hidden></span>
+            </a>
+            <a class="rail-link" href="#/artifacts" data-route="artifacts">
+              <span class="rail-code" aria-hidden="true">AR</span>
+              <span>Artifacts</span>
+            </a>
+            <a class="rail-link" href="#/audit" data-route="audit">
+              <span class="rail-code" aria-hidden="true">AU</span>
+              <span>Audit</span>
+            </a>
+          </nav>
+
+          <div class="rail-foot">
+            <span>Ledger cursor</span>
+            <strong id="cursorValue">not connected</strong>
+            <span class="rail-rule" aria-hidden="true"></span>
+            <span id="identityValue">identity not set</span>
+          </div>
+        </aside>
+
+        <main class="workspace" id="workspace" tabindex="-1" aria-busy="true">
+          <section class="route-loading" aria-label="Loading Relay Desk">
+            <div class="loading-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+            <p>Opening the dispatch ledger…</p>
+          </section>
+        </main>
+
+        <aside class="inspector" id="inspector" aria-label="Selection details">
+          <div class="inspector-empty">
+            <span class="folio-mark" aria-hidden="true">i</span>
+            <p>Select a dispatch, task, agent, claim, collaboration window, approval, artifact, or audit event to inspect its record.</p>
+          </div>
+        </aside>
+      </div>
+
+      <nav class="mobile-nav" aria-label="Mobile primary">
+        <a href="#/inbox" data-route="inbox"><span aria-hidden="true">IN</span><small>Inbox</small></a>
+        <a href="#/tasks" data-route="tasks"><span aria-hidden="true">TK</span><small>Tasks</small></a>
+        <a href="#/agents" data-route="agents"><span aria-hidden="true">AG</span><small>Agents</small></a>
+        <a href="#/resources" data-route="resources"><span aria-hidden="true">RS</span><small>Claims</small></a>
+        <button id="moreNavButton" type="button" aria-expanded="false" aria-controls="moreNav"><span aria-hidden="true">...</span><small>Records</small></button>
+      </nav>
+      <div class="more-nav" id="moreNav" hidden>
+        <a href="#/approvals" data-route="approvals">Approvals</a>
+        <a href="#/artifacts" data-route="artifacts">Artifacts</a>
+        <a href="#/audit" data-route="audit">Audit ledger</a>
+      </div>
+    </div>
+
+    <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="false"></div>
+    <div class="sr-only" id="announcer" aria-live="assertive" aria-atomic="true"></div>
+
+    <dialog class="sheet-dialog connection-dialog" id="connectionDialog" aria-labelledby="connectionDialogTitle">
+      <form id="connectionForm">
+        <div class="dialog-header">
+          <div>
+            <p class="eyebrow">Coordd connection</p>
+            <h2 id="connectionDialogTitle">Open the live ledger</h2>
+          </div>
+          <button class="icon-button dialog-close" type="button" data-close-dialog aria-label="Close connection settings">&times;</button>
+        </div>
+
+        <p class="dialog-intro">Relay Desk displays only data returned by the coordination service. Credentials stay in this browser tab; the event cursor contains no secret and is stored locally for replay.</p>
+
+        <div class="form-grid">
+          <label class="field field-wide">
+            <span>Service URL</span>
+            <input id="baseUrlInput" name="base_url" type="url" value="http://127.0.0.1:27831" required spellcheck="false" autocomplete="url">
+            <small>Loopback is the ACP development default.</small>
+          </label>
+
+          <fieldset class="field field-wide segmented-field">
+            <legend>Authentication</legend>
+            <label><input type="radio" name="auth_mode" value="token" checked><span>Bearer token</span></label>
+            <label><input type="radio" name="auth_mode" value="dev"><span>Loopback dev identity</span></label>
+          </fieldset>
+
+          <label class="field auth-token-field field-wide">
+            <span>Bearer token</span>
+            <input id="tokenInput" name="token" type="password" autocomplete="off" spellcheck="false">
+            <small>Read from your configured environment or encrypted vault; never paste it into a message.</small>
+          </label>
+
+          <label class="field auth-dev-field field-wide" hidden>
+            <span>Agent ID</span>
+            <input id="agentIdInput" name="agent_id" type="text" autocomplete="username" spellcheck="false">
+            <small>Works only with loopback binding and <code>COORD_DEV_IDENTITY_HEADERS=1</code>.</small>
+          </label>
+
+          <label class="field">
+            <span>Session ID <em>optional</em></span>
+            <input id="sessionIdInput" name="session_id" type="text" spellcheck="false">
+          </label>
+          <label class="field">
+            <span>Display identity <em>optional</em></span>
+            <input id="displayIdentityInput" name="display_identity" type="text" spellcheck="false">
+          </label>
+        </div>
+
+        <div class="dialog-status" id="connectionTestResult" role="status" hidden></div>
+        <div class="dialog-actions">
+          <button class="key-button secondary-action" id="testConnectionButton" type="button">Test service</button>
+          <button class="key-button primary-action" type="submit">Connect &amp; replay</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog class="sheet-dialog action-dialog" id="actionDialog" aria-labelledby="actionDialogTitle">
+      <form id="actionForm">
+        <div class="dialog-header">
+          <div>
+            <p class="eyebrow" id="actionDialogEyebrow">New record</p>
+            <h2 id="actionDialogTitle">Create record</h2>
+          </div>
+          <button class="icon-button dialog-close" type="button" data-close-dialog aria-label="Close form">&times;</button>
+        </div>
+        <div id="actionDialogBody"></div>
+        <div class="dialog-actions">
+          <button class="key-button quiet-action" type="button" data-close-dialog>Cancel</button>
+          <button class="key-button primary-action" id="actionSubmitButton" type="submit">Submit</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

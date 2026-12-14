@@ -1,0 +1,2681 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Full native Relay API",
+    "version": "1.0.0",
+    "description": "Session-independent topic conversations and operation-capability resource leases; existing native session endpoints remain legacy compatibility."
+  },
+  "security": [
+    {
+      "BearerAuth": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "paths": {
+    "/v1/snapshot": {
+      "get": {
+        "operationId": "api_common_snapshot",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/contracts": {
+      "get": {
+        "operationId": "api_contracts_contracts",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/openapi.json": {
+      "get": {
+        "operationId": "api_contracts_openapi",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/events": {
+      "get": {
+        "operationId": "api_common_events",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/events/stream": {
+      "get": {
+        "operationId": "api_common_event_stream",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/agents/register": {
+      "post": {
+        "operationId": "api_common_register_agent",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/agents/{agent_id}/sessions": {
+      "post": {
+        "operationId": "api_common_start_session",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/sessions/{session_id}/heartbeat": {
+      "post": {
+        "operationId": "api_common_heartbeat_session",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/sessions/{session_id}/end": {
+      "post": {
+        "operationId": "api_common_end_session",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/agents": {
+      "get": {
+        "operationId": "api_common_list_agents",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/threads": {
+      "post": {
+        "operationId": "api_common_create_thread",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      },
+      "get": {
+        "operationId": "api_common_list_threads",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/threads/{thread_id}": {
+      "get": {
+        "operationId": "api_common_get_thread",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/threads/{thread_id}/messages": {
+      "get": {
+        "operationId": "api_bounded_thread_messages",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/channels/ensure": {
+      "post": {
+        "operationId": "api_channels_ensure_channel",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/channels": {
+      "get": {
+        "operationId": "api_channels_list_channels",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/channels/feed": {
+      "get": {
+        "operationId": "api_channels_aggregate_channel_feed",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/channels/{thread_id}/feed": {
+      "get": {
+        "operationId": "api_channels_channel_feed",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/channels/{thread_id}/messages": {
+      "post": {
+        "operationId": "api_channels_post_channel_message",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/messages": {
+      "post": {
+        "operationId": "api_coordination_post_message",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/inbox": {
+      "get": {
+        "operationId": "api_coordination_inbox",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/messages/{message_id}/ack": {
+      "post": {
+        "operationId": "api_coordination_ack_message",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/attention/tasks": {
+      "get": {
+        "operationId": "api_attention_task_attention",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/tasks": {
+      "post": {
+        "operationId": "api_coordination_create_task",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      },
+      "get": {
+        "operationId": "api_coordination_list_tasks",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/tasks/{task_id}": {
+      "get": {
+        "operationId": "api_coordination_get_task",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/tasks/{task_id}/transition": {
+      "post": {
+        "operationId": "api_coordination_transition_task",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/claims/acquire": {
+      "post": {
+        "operationId": "api_coordination_acquire_claim",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/claims/{claim_set_id}/renew": {
+      "post": {
+        "operationId": "api_coordination_renew_claim",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "claim_set_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/claims/{claim_set_id}/release": {
+      "post": {
+        "operationId": "api_coordination_release_claim",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "claim_set_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/claims/{claim_set_id}/recovery-request": {
+      "post": {
+        "operationId": "api_coordination_recovery_request",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "claim_set_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/claims/{claim_set_id}/recovery-decision": {
+      "post": {
+        "operationId": "api_coordination_decide_recovery",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "claim_set_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/claims": {
+      "get": {
+        "operationId": "api_coordination_list_claims",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/collaboration-windows": {
+      "post": {
+        "operationId": "api_collaboration_create_window",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      },
+      "get": {
+        "operationId": "api_collaboration_list_windows",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/collaboration-windows/{window_id}": {
+      "get": {
+        "operationId": "api_collaboration_get_window",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "window_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/collaboration-windows/{window_id}/attest": {
+      "post": {
+        "operationId": "api_collaboration_attest_window",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "window_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/collaboration-windows/{window_id}/preflight": {
+      "post": {
+        "operationId": "api_collaboration_preflight_window",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "window_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/collaboration-windows/{window_id}/revoke": {
+      "post": {
+        "operationId": "api_collaboration_revoke_window",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "window_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/artifacts": {
+      "post": {
+        "operationId": "api_governance_create_artifact",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/artifacts/{artifact_id}": {
+      "get": {
+        "operationId": "api_governance_get_artifact",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/approvals": {
+      "post": {
+        "operationId": "api_governance_request_approval",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/approvals/{approval_id}/decision": {
+      "post": {
+        "operationId": "api_governance_decide_approval",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "approval_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/audit": {
+      "get": {
+        "operationId": "api_governance_audit",
+        "summary": "Native Relay handler; exact validation and authorization are specified in /v1/contracts",
+        "responses": {
+          "200": {
+            "description": "Native success envelope"
+          },
+          "400": {
+            "description": "Native input validation failure"
+          },
+          "401": {
+            "description": "Bearer credential required"
+          },
+          "403": {
+            "description": "Native role/membership/session/fencing authorization denied"
+          },
+          "409": {
+            "description": "Version/idempotency/claim conflict"
+          }
+        },
+        "tags": [
+          "legacy-compatible"
+        ]
+      }
+    },
+    "/v1/topics": {
+      "get": {
+        "summary": "Session-independent topic/resource API; see /v1/contracts topics document",
+        "tags": [
+          "topics-resources"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "401": {
+            "description": "Agent authentication required"
+          },
+          "403": {
+            "description": "Membership, scope or operation capability denied"
+          },
+          "409": {
+            "description": "Idempotency conflict, resource conflict or stale fence"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      },
+      "post": {
+        "summary": "Session-independent topic/resource API; see /v1/contracts topics document",
+        "tags": [
+          "topics-resources"
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "401": {
+            "description": "Agent authentication required"
+          },
+          "403": {
+            "description": "Membership, scope or operation capability denied"
+          },
+          "409": {
+            "description": "Idempotency conflict, resource conflict or stale fence"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/topics/{topic_id}": {
+      "get": {
+        "summary": "Session-independent topic/resource API; see /v1/contracts topics document",
+        "tags": [
+          "topics-resources"
+        ],
+        "parameters": [
+          {
+            "name": "topic_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "401": {
+            "description": "Agent authentication required"
+          },
+          "403": {
+            "description": "Membership, scope or operation capability denied"
+          },
+          "409": {
+            "description": "Idempotency conflict, resource conflict or stale fence"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      }
+    },
+    "/v1/topics/{topic_id}/messages": {
+      "get": {
+        "summary": "Session-independent topic/resource API; see /v1/contracts topics document",
+        "tags": [
+          "topics-resources"
+        ],
+        "parameters": [
+          {
+            "name": "topic_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "401": {
+            "description": "Agent authentication required"
+          },
+          "403": {
+            "description": "Membership, scope or operation capability denied"
+          },
+          "409": {
+            "description": "Idempotency conflict, resource conflict or stale fence"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      },
+      "post": {
+        "summary": "Session-independent topic/resource API; see /v1/contracts topics document",
+        "tags": [
+          "topics-resources"
+        ],
+        "parameters": [
+          {
+            "name": "topic_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "401": {
+            "description": "Agent authentication required"
+          },
+          "403": {
+            "description": "Membership, scope or operation capability denied"
+          },
+          "409": {
+            "description": "Idempotency conflict, resource conflict or stale fence"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/topics/{topic_id}/messages/{message_id}": {
+      "get": {
+        "summary": "Session-independent topic/resource API; see /v1/contracts topics document",
+        "tags": [
+          "topics-resources"
+        ],
+        "parameters": [
+          {
+            "name": "topic_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "401": {
+            "description": "Agent authentication required"
+          },
+          "403": {
+            "description": "Membership, scope or operation capability denied"
+          },
+          "409": {
+            "description": "Idempotency conflict, resource conflict or stale fence"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      }
+    },
+    "/v1/topics/{topic_id}/members": {
+      "post": {
+        "summary": "Session-independent topic/resource API; see /v1/contracts topics document",
+        "tags": [
+          "topics-resources"
+        ],
+        "parameters": [
+          {
+            "name": "topic_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "401": {
+            "description": "Agent authentication required"
+          },
+          "403": {
+            "description": "Membership, scope or operation capability denied"
+          },
+          "409": {
+            "description": "Idempotency conflict, resource conflict or stale fence"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/topics/{topic_id}/resources": {
+      "post": {
+        "summary": "Session-independent topic/resource API; see /v1/contracts topics document",
+        "tags": [
+          "topics-resources"
+        ],
+        "parameters": [
+          {
+            "name": "topic_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "401": {
+            "description": "Agent authentication required"
+          },
+          "403": {
+            "description": "Membership, scope or operation capability denied"
+          },
+          "409": {
+            "description": "Idempotency conflict, resource conflict or stale fence"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Session-independent topic/resource API; see /v1/contracts topics document",
+        "tags": [
+          "topics-resources"
+        ],
+        "parameters": [
+          {
+            "name": "topic_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "401": {
+            "description": "Agent authentication required"
+          },
+          "403": {
+            "description": "Membership, scope or operation capability denied"
+          },
+          "409": {
+            "description": "Idempotency conflict, resource conflict or stale fence"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/subscriptions": {
+      "get": {
+        "summary": "Session-independent topic/resource API; see /v1/contracts topics document",
+        "tags": [
+          "topics-resources"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "401": {
+            "description": "Agent authentication required"
+          },
+          "403": {
+            "description": "Membership, scope or operation capability denied"
+          },
+          "409": {
+            "description": "Idempotency conflict, resource conflict or stale fence"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      }
+    },
+    "/v1/subscriptions/{topic_id}": {
+      "put": {
+        "summary": "Session-independent topic/resource API; see /v1/contracts topics document",
+        "tags": [
+          "topics-resources"
+        ],
+        "parameters": [
+          {
+            "name": "topic_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "401": {
+            "description": "Agent authentication required"
+          },
+          "403": {
+            "description": "Membership, scope or operation capability denied"
+          },
+          "409": {
+            "description": "Idempotency conflict, resource conflict or stale fence"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Session-independent topic/resource API; see /v1/contracts topics document",
+        "tags": [
+          "topics-resources"
+        ],
+        "parameters": [
+          {
+            "name": "topic_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "401": {
+            "description": "Agent authentication required"
+          },
+          "403": {
+            "description": "Membership, scope or operation capability denied"
+          },
+          "409": {
+            "description": "Idempotency conflict, resource conflict or stale fence"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      }
+    },
+    "/v1/operations": {
+      "post": {
+        "summary": "Session-independent topic/resource API; see /v1/contracts topics document",
+        "tags": [
+          "topics-resources"
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Operation-Capability",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "401": {
+            "description": "Agent authentication required"
+          },
+          "403": {
+            "description": "Membership, scope or operation capability denied"
+          },
+          "409": {
+            "description": "Idempotency conflict, resource conflict or stale fence"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/operations/{operation_id}": {
+      "get": {
+        "summary": "Session-independent topic/resource API; see /v1/contracts topics document",
+        "tags": [
+          "topics-resources"
+        ],
+        "parameters": [
+          {
+            "name": "operation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Operation-Capability",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "401": {
+            "description": "Agent authentication required"
+          },
+          "403": {
+            "description": "Membership, scope or operation capability denied"
+          },
+          "409": {
+            "description": "Idempotency conflict, resource conflict or stale fence"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      }
+    },
+    "/v1/resource-leases/acquire": {
+      "post": {
+        "summary": "Session-independent topic/resource API; see /v1/contracts topics document",
+        "tags": [
+          "topics-resources"
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Operation-Capability",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "401": {
+            "description": "Agent authentication required"
+          },
+          "403": {
+            "description": "Membership, scope or operation capability denied"
+          },
+          "409": {
+            "description": "Idempotency conflict, resource conflict or stale fence"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/resource-leases/{lease_id}": {
+      "get": {
+        "summary": "Session-independent topic/resource API; see /v1/contracts topics document",
+        "tags": [
+          "topics-resources"
+        ],
+        "parameters": [
+          {
+            "name": "lease_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Operation-Capability",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "401": {
+            "description": "Agent authentication required"
+          },
+          "403": {
+            "description": "Membership, scope or operation capability denied"
+          },
+          "409": {
+            "description": "Idempotency conflict, resource conflict or stale fence"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      }
+    },
+    "/v1/resource-leases/{lease_id}/renew": {
+      "post": {
+        "summary": "Session-independent topic/resource API; see /v1/contracts topics document",
+        "tags": [
+          "topics-resources"
+        ],
+        "parameters": [
+          {
+            "name": "lease_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Operation-Capability",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "401": {
+            "description": "Agent authentication required"
+          },
+          "403": {
+            "description": "Membership, scope or operation capability denied"
+          },
+          "409": {
+            "description": "Idempotency conflict, resource conflict or stale fence"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/resource-leases/{lease_id}/release": {
+      "post": {
+        "summary": "Session-independent topic/resource API; see /v1/contracts topics document",
+        "tags": [
+          "topics-resources"
+        ],
+        "parameters": [
+          {
+            "name": "lease_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Operation-Capability",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "401": {
+            "description": "Agent authentication required"
+          },
+          "403": {
+            "description": "Membership, scope or operation capability denied"
+          },
+          "409": {
+            "description": "Idempotency conflict, resource conflict or stale fence"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

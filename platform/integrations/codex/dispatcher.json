@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "agent_id": "codex",
+  "enabled": true,
+  "token_vault_key": "agent_coordination_codex_dispatcher",
+  "runner": [
+    "{python}",
+    "{platform}/integrations/codex/runner.py",
+    "--model",
+    "gpt-5.6-sol"
+  ],
+  "timeout_seconds": 900,
+  "max_concurrency": 1,
+  "max_dispatch_depth": 1,
+  "message_types": [
+    "message",
+    "question",
+    "plan",
+    "task_proposed",
+    "review_requested"
+  ],
+  "event_types": [
+    "TASK_PROPOSED",
+    "TASK_ACCEPTED",
+    "TASK_TRANSITIONED",
+    "TASK_VERSION_CONFLICT",
+    "REVIEW_REQUESTED",
+    "VERIFICATION_RECORDED",
+    "RECOVERY_REQUESTED",
+    "APPROVAL_REQUESTED",
+    "APPROVAL_RECORDED",
+    "APPROVAL_EXPIRED"
+  ],
+  "ignored_event_types": [
+    "COLLAB_WINDOW_PROPOSED",
+    "COLLAB_WINDOW_ATTESTED",
+    "COLLAB_WINDOW_ACTIVATED",
+    "COLLAB_WINDOW_REVOKED",
+    "COLLAB_TOOL_AUTHORIZED",
+    "COLLAB_TOOL_DENIED"
+  ],
+  "ignored_event_prefixes": [
+    "COLLAB_WINDOW_",
+    "COLLAB_TOOL_"
+  ],
+  "interactive_tool_windows": false,
+  "pass_env": [],
+  "coordination_only": true
+}

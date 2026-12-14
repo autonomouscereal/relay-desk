@@ -1,0 +1,33 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["action", "summary", "message", "task_acceptance", "requests", "evidence"],
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": ["reply", "ack", "needs_user", "decline"]
+    },
+    "summary": {
+      "type": "string",
+      "maxLength": 1200
+    },
+    "message": {
+      "type": "string",
+      "maxLength": 12000
+    },
+    "task_acceptance": {
+      "type": "string",
+      "enum": ["none", "planning_only", "requires_direct_authority"]
+    },
+    "requests": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {"type": "string", "maxLength": 1000}
+    },
+    "evidence": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {"type": "string", "maxLength": 2000}
+    }
+  }
+}

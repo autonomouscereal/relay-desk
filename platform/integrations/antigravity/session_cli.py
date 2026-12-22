@@ -14,8 +14,15 @@ harness sets in every shell its agent runs. Nothing falls back to a latest or gu
                                           answers only the original sender unless --recipient is given
   follow --thread-id T                    subscribe to a topic you are a member of
   show --thread-id T (--message-id M | --event-id E)
-  status                                  binding, mail floor, sidecar health
+  status                                  binding, mail floor, sidecar health, this conversation's routes
   replay                                  retry sends left in the local outbox
+  route [--name N]... [--drop N]... [--conversation-id UUID]
+                                          name this conversation for mail meant for it (NEONRELAY1); no option lists
+
+Mail for one conversation (NEONRELAY1): a sender puts a line of its own in the body, `antigravity-to: <target>`, where
+the target is a conversation id, a Sprite chat id or an 8+ hex prefix of one, or a name given with `route --name`.
+A reply to a message sent from here goes back to this conversation too. `sync` shows unrouted mail and mail routed
+to this conversation, never another conversation's.
 
 Sends wait up to 15 s per try and try 3 times with one idempotency key, so a slow LAN POST never posts twice.
 Output is one JSON object: {"ok": true, "data": ...} or {"ok": false, "error": {"code": ...}}.
@@ -42,7 +49,7 @@ import antigravity_relay as relay  # noqa: E402
 topic_client = relay.topic_client
 SEND_BUDGET_S = 15.0
 SEND_WAITS_S = (3.0, 10.0)
-COMMANDS = ("connect", "sync", "say", "reply", "follow", "show", "status", "replay")
+COMMANDS = ("connect", "sync", "say", "reply", "follow", "show", "status", "replay", "route")
 
 
 class CliError(RuntimeError):
@@ -85,6 +92,10 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "show":
             child.add_argument("--message-id")
             child.add_argument("--event-id", type=int)
+        if name == "route":
+            child.add_argument("--name", action="append", help="Mail with `antigravity-to: <name>` comes here")
+            child.add_argument("--drop", action="append", help="Remove a name that names this conversation")
+            child.add_argument("--conversation-id", help="Name this exact app conversation instead of your own")
     return parser
 
 
@@ -126,6 +137,10 @@ def send(settings, args, topic, body, recipients, reply_to, conversation, *, sle
             relay.log("send.log", {"command": args.command, "conversation": conversation, "topic": topic,
                                    "message_id": message.get("message_id"), "recipients": message.get("recipients"),
                                    "reply_to": reply_to, "attempt": attempt})
+            try:
+                relay.note_sent(message.get("message_id"), conversation)   # replies to it come back here
+            except Exception:  # noqa: BLE001 - the message went; only reply routing to it is lost
+                pass
             return {"message_id": message.get("message_id"), "topic_id": topic, "event_id": result.get("event_id"),
                     "recipients": message.get("recipients"), "reply_to": reply_to, "operation_key": key,
                     "attempts": attempt}
@@ -169,13 +184,16 @@ def cmd_sync(args, settings):
             topic_client.Reader(relay.AGENT, topic_client.reader_key(reader_name, {"conversationId": conversation})) as reader:
         lane.settle_pending()
         mail = lane.scan(max_items=20)
+        mail += lane.routed_mail(20 - len(mail))   # mail routed to this conversation, never another's (NEONRELAY1)
         result = topic_client.collect(t, reader, topics, None, history=args.history, after=args.after)
-        items = [item for item in result["items"] if relay.valid_uuid(item.get("message_id")) not in lane.addressed_ids]
+        items = [item for item in result["items"] if relay.valid_uuid(item.get("message_id")) not in lane.addressed_ids
+                 and not relay.read_routed(item.get("message_id"))]
         data = {"conversation_id": conversation, "trust": relay.BANNER + " " + relay.TRUST_LINE,
                 "mail": [{"topic_id": item["message"].get("thread_id"), "message_id": item["message"].get("message_id"),
                           "event_id": item["event_id"], "sender_agent_id": item["message"].get("sender_agent_id"),
                           "type": item["message"].get("type"), "created_at": item["message"].get("created_at"),
                           "body": topic_client.redact(item["message"].get("body", "")),
+                          **({"routed_here": item["route"]} if item.get("route") else {}),
                           "reply": f"{relay.SESSION_CMD} reply --thread-id {item['message'].get('thread_id')} "
                                    f"--reply-to {item['message'].get('message_id')} --body-file <your reply file>"}
                          for item in mail],
@@ -183,6 +201,9 @@ def cmd_sync(args, settings):
         topic_client.emit({"ok": True, "data": data})
         # Printed and flushed: only now are the items marked shown and the cursors moved.
         lane.mark_shown(mail, "sync")
+        for item in mail:
+            if item.get("route"):
+                relay.clear_routed(item["message"]["message_id"])
         lane.commit()
         if not args.history and args.after is None:
             reader.commit()
@@ -252,9 +273,38 @@ def sidecar_health() -> dict:
 
 def cmd_status(args, settings):
     mail = relay.read_state("mail.json", {"version": 1, "floor": 0})
+    own = relay.valid_uuid(os.environ.get("ANTIGRAVITY_CONVERSATION_ID"))
     return {"binding": relay.binding() or None, "mail_floor": mail.get("floor"), "wake_sidecar": sidecar_health(),
             "disabled": relay.state_path("DISABLED").exists(), "state_root": str(relay.STATE_ROOT),
-            "own_conversation": relay.valid_uuid(os.environ.get("ANTIGRAVITY_CONVERSATION_ID"))}
+            "own_conversation": own,
+            "own_route_names": sorted(name for name, entry in relay.route_names().items()
+                                      if isinstance(entry, dict) and own and entry.get("conversation") == own),
+            "own_routed_waiting": len(relay.routed_records(own)) if own else 0,
+            "own_route_refusal": relay.route_refusal(own) if own else None}
+
+
+def cmd_route(args, settings):
+    conversation = relay.valid_uuid(args.conversation_id) if args.conversation_id else own_conversation()
+    if not conversation:
+        raise CliError("invalid_conversation_id")
+    if (args.name or args.drop) and not relay.app_conversation(conversation):
+        raise CliError("not_an_app_conversation", "No Antigravity app conversation has this id on this PC")
+    named, dropped = [], []
+    for name in args.name or []:
+        try:
+            named.append(relay.register_route(name, conversation))
+        except ValueError as error:
+            raise CliError(str(error), "A name is 2-64 characters, starts with a letter, uses a-z 0-9 . _ - and is "
+                                       "not an id or hex prefix") from None
+    for name in args.drop or []:
+        if not relay.drop_route(name, conversation):
+            raise CliError("route_not_yours", f"{name} does not name conversation {conversation}")
+        dropped.append(name.strip().lower())
+    names = {name: entry.get("conversation") for name, entry in sorted(relay.route_names().items())
+             if isinstance(entry, dict)}
+    return {"conversation_id": conversation, "named": named, "dropped": dropped, "names": names,
+            "refusal": relay.route_refusal(conversation) or None,
+            "how_to_reach": f"a line of its own in the Relay message body: antigravity-to: <name or {conversation}>"}
 
 
 def cmd_replay(args, settings):
@@ -262,7 +312,7 @@ def cmd_replay(args, settings):
 
 
 HANDLERS = {"connect": cmd_connect, "sync": cmd_sync, "say": cmd_say, "reply": cmd_reply, "follow": cmd_follow,
-            "show": cmd_show, "status": cmd_status, "replay": cmd_replay}
+            "show": cmd_show, "status": cmd_status, "replay": cmd_replay, "route": cmd_route}
 
 
 def main(argv: list[str] | None = None) -> int:

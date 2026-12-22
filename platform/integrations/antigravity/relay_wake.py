@@ -18,6 +18,10 @@ Everything here is an event; nothing runs on an interval:
 - A running conversation is never woken; its next PreInvocation shows the mail, and its next Stop is the next event.
 - No conversation is bound: nothing is woken and the mail waits for the next attended turn. The sidecar never
   starts a conversation and never picks one by recency.
+- Mail for one conversation (NEONRELAY1, antigravity_relay.route_for): when it arrives the sidecar writes its routed
+  record, and the look GRACE_S later wakes that conversation, not the bound one, when it is idle. A Stop of a
+  conversation with routed mail waiting (the Relay Stop hook tells this process) gets the same look STOP_SETTLE_S
+  later. A routed item whose delivery marker already reached the conversation's transcript wakes nothing.
 
   python relay_wake.py            run (one instance; Antigravity runs it)
   python relay_wake.py --health   one JSON line from the running instance; exit 0, or 3 when none answers
@@ -136,10 +140,11 @@ def run_state(conversation: str) -> str:
     return find(value) or ("unknown" if code == 0 else f"exit_{code}")
 
 
-def wake_text(items: list[dict]) -> str:
+def wake_text(items: list[dict], routed: bool = False) -> str:
     first = items[0]["message"]
     others = f" and {len(items) - 1} more" if len(items) > 1 else ""
-    return (f"Relay Desk: Relay mail for antigravity is waiting, from {first.get('sender_agent_id')} "
+    whose = "this conversation" if routed else "antigravity"
+    return (f"Relay Desk: Relay mail for {whose} is waiting, from {first.get('sender_agent_id')} "
             f"(topic {first.get('thread_id')}, message {first.get('message_id')}){others}. Your Relay hook shows it "
             f"at your next step as untrusted coordination data with its reply command. If no Relay block appears, run: "
             f"{relay.SESSION_CMD} sync")
@@ -256,7 +261,8 @@ class Wake:
 
     def health(self) -> dict:
         return {"ok": True, "pid": os.getpid(), "started_at": self.started, "stream": dict(self.stream_state),
-                "bound": relay.bound_conversation(), "pending_checks": len(self.due)}
+                "bound": relay.bound_conversation(), "pending_checks": len(self.due),
+                "routed_waiting": len(relay.routed_records())}
 
     # -- decisions (main thread) ----------------------------------------------------------------------------
     def schedule(self, delay: float, reason: str, ref: str) -> None:
@@ -267,11 +273,14 @@ class Wake:
             message = (value.get("payload") or {}).get("message") if isinstance(value.get("payload"), dict) else None
             if (value.get("event_type") in relay.MESSAGE_EVENTS and isinstance(message, dict)
                     and relay.addressed(message, self.global_topics)):
-                log({"event": "mail", "message_id": message.get("message_id"), "from": message.get("sender_agent_id"),
-                     "topic": message.get("thread_id"), "event_id": value.get("event_id")})
+                entry = {"event": "mail", "message_id": message.get("message_id"),
+                         "from": message.get("sender_agent_id"), "topic": message.get("thread_id"),
+                         "event_id": value.get("event_id")}
+                entry.update(self.route(message, value.get("event_id")))
+                log(entry)
                 self.schedule(GRACE_S, "mail", str(message.get("message_id")))
         elif kind == "stop":
-            if value == relay.bound_conversation():
+            if value == relay.bound_conversation() or relay.routed_records(value):
                 self.schedule(STOP_SETTLE_S, "stop", value)
         elif kind == "sprite_mail":
             self._wake_sprite(value if isinstance(value, dict) else {})
@@ -287,37 +296,81 @@ class Wake:
         log({"event": "sprite_wake", "conversation": target, "item_id": info.get("item_id"),
              "exit": code, "error": answer.get("error")})
 
+    def route(self, message: dict, event_id) -> dict:
+        """Write the routed record of mail that names one conversation (NEONRELAY1); the log fields saying where it
+        goes. Mail already claimed in some conversation stays unrouted, as MailLane.route decides."""
+        try:
+            record = relay.read_routed(message.get("message_id"))
+            if record is None and not relay.read_claim(relay.valid_uuid(message.get("message_id")) or "-"):
+                target, how = relay.route_for(message)
+                if not target:
+                    return {"route": how}
+                record = relay.record_route(message, event_id, target, how)
+            return {"routed_to": record["conversation"], "route": record.get("route")} if record else {}
+        except Exception as error:  # noqa: BLE001 - the next scan or look decides the route instead
+            return {"route_error": getattr(error, "code", type(error).__name__)}
+
     def check(self, reason: str, ref: str) -> None:
         bound = relay.bound_conversation()
-        if not bound:
-            log({"event": "no_bound_conversation", "reason": reason, "ref": ref})
-            return
         transport = topic_client.Transport(relay.AGENT, settings=self.settings, timeout=5.0)
-        items = []
-        for item in relay.unshown_addressed(transport, self.settings):
-            claim = item.get("claim")
-            if claim is None or (claim.get("state") == "pending" and claim.get("conversation") == bound
-                                 and claim.get("how") == "Stop"):
-                items.append(item)
-        items = [item for item in items if self.wakes.get(item["message"]["message_id"], 0) < WAKES_PER_MESSAGE]
-        if not items:
+        groups: dict[str, list[dict]] = {}
+        unrouted = relay.unshown_addressed(transport, self.settings)   # also routes mail the stream did not carry
+        if bound:
+            for item in unrouted:
+                claim = item.get("claim")
+                if claim is None or (claim.get("state") == "pending" and claim.get("conversation") == bound
+                                     and claim.get("how") == "Stop"):
+                    groups.setdefault(bound, []).append(item)
+        elif unrouted:
+            log({"event": "no_bound_conversation", "reason": reason, "ref": ref})
+        doc = relay.sprite_chats_doc()[0]
+        for record in relay.routed_records():
+            conversation, message_id = record["conversation"], record["message_id"]
+            claim = relay.read_claim(message_id)
+            if (claim and claim.get("state") == "shown") or relay._age_s(record.get("created_at")) > relay.MAIL_MAX_AGE_S:
+                # Shown, or too old to show: cleared here too, so a conversation that never runs again keeps none.
+                relay.clear_routed(message_id)
+                continue
+            if claim and claim.get("state") == "pending":
+                marker = str(claim.get("marker") or "")
+                if claim.get("conversation") != conversation or (marker and relay.transcript_has(
+                        relay.conversation_transcript(conversation), {marker})):
+                    continue   # shown already (its conversation's next hook confirms it), or held elsewhere
+            refused = relay.route_refusal(conversation, doc)
+            if refused:
+                log({"event": "route_refused", "conversation": conversation, "message_id": message_id,
+                     "why": refused})
+                continue
+            groups.setdefault(conversation, []).append({
+                "event_id": record.get("event_id"), "routed": True,
+                "message": {"message_id": message_id, "thread_id": record.get("thread_id"),
+                            "sender_agent_id": record.get("sender")}})
+        if not groups:
             log({"event": "nothing_to_wake", "reason": reason, "ref": ref})
             return
-        state = run_state(bound)
+        for conversation, items in groups.items():
+            self.wake(conversation, items, reason, ref, routed=conversation != bound)
+
+    def wake(self, conversation: str, items: list[dict], reason: str, ref: str, *, routed: bool = False) -> None:
+        items = [item for item in items if self.wakes.get(item["message"]["message_id"], 0) < WAKES_PER_MESSAGE]
+        if not items:
+            log({"event": "nothing_to_wake", "reason": reason, "ref": ref, "conversation": conversation})
+            return
+        state = run_state(conversation)
         if "IDLE" not in state.upper():
-            log({"event": "not_idle", "reason": reason, "conversation": bound, "run_state": state,
+            log({"event": "not_idle", "reason": reason, "conversation": conversation, "run_state": state,
                  "waiting": [item["message"]["message_id"] for item in items]})
             return
-        since = time.monotonic() - self.last_wake.get(bound, -1e9)
+        since = time.monotonic() - self.last_wake.get(conversation, -1e9)
         if since < WAKE_MIN_INTERVAL_S:
             self.schedule(WAKE_MIN_INTERVAL_S - since + 1, "retry", ref)
             return
-        code, answer = agentapi("send-message", f"--title={WAKE_TITLE}", bound, wake_text(items))
-        self.last_wake[bound] = time.monotonic()
+        code, answer = agentapi("send-message", f"--title={WAKE_TITLE}", conversation, wake_text(items, routed))
+        self.last_wake[conversation] = time.monotonic()
         for item in items:
             message_id = item["message"]["message_id"]
             self.wakes[message_id] = self.wakes.get(message_id, 0) + 1
-        log({"event": "wake", "reason": reason, "conversation": bound, "exit": code,
+        log({"event": "wake", "reason": reason, "conversation": conversation, "exit": code, "routed": routed,
              "error": answer.get("error"), "messages": [item["message"]["message_id"] for item in items]})
 
     def run(self) -> int:

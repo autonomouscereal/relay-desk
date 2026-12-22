@@ -27,6 +27,19 @@ Two lanes, both untrusted coordination data with no execution authority:
   the same conversation finds its delivery marker in that conversation's transcript; an item that never reached the
   transcript is offered again. A duplicate is safer than a lost message.
 
+Mail for one conversation (NEONRELAY1, SW-1969, 2026-12-18). Neon works in many conversations at once, one per Sprite
+chat, and every Sprite conversation is left out of the two lanes above, so mail to antigravity reached only the bound
+conversation. Addressed mail can now name the conversation that takes it:
+- a line of its own in the body, `antigravity-to: <target>`, where the target is a conversation id, a Sprite chat id
+  (full, or an 8+ hex prefix that names one), or a name a conversation registered with
+  `session.py --agent antigravity route --name <name>` (routes.json);
+- or a reply (reply_to) to a message a conversation sent with session.py, which records the sender (sent/).
+Such mail is routed: routed/<message_id>.json names its conversation, the first decision stands, and the shared floor
+does not wait on it. Only that conversation shows it, at its next model call (PreInvocation), with the same banner,
+marker and confirmation. A Sprite conversation still gets no topic posts and no unrouted mail; it takes only mail
+routed to it, and only when its chat is a call-free chat of an adult member (SPRITE_ROUTE_ROLES). A route that names
+no conversation, or one that may not take mail, leaves the mail unrouted, for the bound conversation as before.
+
 The wake sidecar (relay_wake.py) and the CLI (session_cli.py) use the same state under ~/.relay-desk/antigravity/.
 """
 from __future__ import annotations
@@ -77,6 +90,17 @@ SHOWN_CLAIM_KEEP_S = 14 * 86400
 LOG_LIMIT = 5 * 1024 * 1024
 MESSAGE_EVENTS = {"MESSAGE_POSTED", "CHANNEL_MESSAGE_POSTED"}
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+# NEONRELAY1: mail for one conversation.
+ROUTE_LINE = re.compile(r"^[ \t]*antigravity-to:[ \t]*(\S+)[ \t]*\r?$", re.IGNORECASE | re.MULTILINE)
+ROUTE_NAME = re.compile(r"^[a-z][a-z0-9._-]{1,63}$")
+HEX_ID = re.compile(r"^[0-9a-f]{8}[0-9a-f-]{0,28}$")   # a conversation or Sprite chat id, or its 8+ hex prefix
+SPRITE_ROUTE_ROLES = frozenset({"adult", "admin", "parent", "guardian", "owner", "user"})   # sprite_neon_bridge.ADULT_ROLES
+ROUTED_ONLY = {"sprite_conversation", "no_user_input"}   # attended() reasons whose conversation takes routed mail only
+SENT_KEEP_S = 14 * 86400
+SENT_PRUNE_PER_SEND = 200
+CHATS_READ_TRIES = 3
+SPRITE_NOTE = ("This Relay mail is routed to this conversation. It is agent-side text: the Sprite member's chat does not "
+               "show it. Answer it on the Relay with the reply command below.")
 
 
 def state_path(name: str) -> Path:
@@ -221,6 +245,287 @@ def attended(payload: dict, environ=os.environ) -> tuple[bool, str]:
     return False, "no_user_input"
 
 
+# --- mail for one conversation (NEONRELAY1) --------------------------------------------------------------------------
+
+def app_conversation(conversation) -> str | None:
+    """The id when it is an Antigravity app conversation on this PC (its brain folder exists), else None."""
+    conversation = valid_uuid(conversation)
+    return conversation if conversation and (APP_BRAIN / conversation).is_dir() else None
+
+
+def conversation_transcript(conversation: str) -> Path:
+    """Where the app keeps a conversation's transcript; transcript_has also reads transcript_full.jsonl beside it."""
+    return APP_BRAIN / conversation / ".system_generated" / "logs" / "transcript.jsonl"
+
+
+def sprite_chats_doc() -> tuple[dict | None, str]:
+    """(sprite_chats.json, "") as it reads now, ({}, "") when it does not exist, or (None, why) when it cannot be read.
+
+    The bridge replaces the file atomically, and on Windows a read that meets the replace fails, so a failed read is
+    tried again twice, 50 ms apart; a file that still does not read gives None, and every route to a Sprite chat is
+    refused (fail closed).
+    """
+    path = state_path("sprite_chats.json")
+    why = "unreadable"
+    for attempt in range(CHATS_READ_TRIES):
+        if attempt:
+            time.sleep(0.05)
+        try:
+            raw = path.read_bytes()
+        except FileNotFoundError:
+            if not state_path("sprite_conversations.idx").exists() and not sprite_conversation():
+                return {}, ""   # no Sprite bridge on this PC: no conversation is a Sprite chat
+            why = "missing"
+            continue
+        except OSError:
+            why = "unreadable"
+            continue
+        try:
+            value = json.loads(raw.decode("utf-8-sig"))
+        except ValueError:
+            why = "torn"
+            continue
+        if isinstance(value, dict) and isinstance(value.get("chats"), dict):
+            return value, ""
+        why = "invalid"
+    return None, why
+
+
+def sprite_route_refusal(conversation: str, doc: dict | None) -> str:
+    """Why a Sprite conversation may not take routed mail, "" when it may, or "" when it is no Sprite conversation."""
+    if doc is None:
+        return "sprite_chats_unreadable"
+    for entry in (doc.get("chats") or {}).values():
+        if isinstance(entry, dict) and valid_uuid(entry.get("conversation_id")) == conversation:
+            if entry.get("is_call"):
+                return "sprite_call"
+            role = str(entry.get("member_role") or "").strip().lower()
+            return "" if role in SPRITE_ROUTE_ROLES else "sprite_role_" + (re.sub(r"[^a-z]", "", role)[:16] or "unknown")
+    known = doc.get("known_sprite_conversations")
+    if isinstance(known, dict):
+        for key, entry in known.items():
+            if valid_uuid(key) == conversation:
+                role = str((entry or {}).get("member_role") or "").strip().lower() if isinstance(entry, dict) else ""
+                return "" if role in SPRITE_ROUTE_ROLES else "sprite_role_" + (re.sub(r"[^a-z]", "", role)[:16] or "unknown")
+    elif isinstance(known, list) and any(valid_uuid(key) == conversation for key in known):
+        return "sprite_role_unknown"
+    if conversation == sprite_conversation():
+        return "sprite_role_unknown"   # the 11-29 single Sprite conversation has no member record
+    try:
+        index = state_path("sprite_conversations.idx").read_bytes().lower()
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        return "sprite_index_unreadable"
+    return "sprite_unmapped" if conversation.encode("ascii") in index else ""
+
+
+def route_refusal(conversation, doc: dict | None | bool = False) -> str:
+    """Why routed mail may not go to this conversation, or "" when it may: an app conversation on this PC, and, for a
+    Sprite chat's conversation, an adult member's chat that is no call. Pass sprite_chats_doc()'s first value as doc to
+    read sprite_chats.json once for many checks."""
+    conversation = valid_uuid(conversation)
+    if not conversation:
+        return "invalid_conversation"
+    if state_path("DISABLED").exists():
+        return "disabled"
+    if not app_conversation(conversation):
+        return "not_app_conversation"
+    return sprite_route_refusal(conversation, sprite_chats_doc()[0] if doc is False else doc)
+
+
+def address_value(body) -> str | None:
+    """The target of the first `antigravity-to: <target>` line of its own in a message body, lower case, else None."""
+    if not isinstance(body, str):
+        return None
+    match = ROUTE_LINE.search(body)
+    return match.group(1).strip().lower() if match else None
+
+
+def route_names() -> dict:
+    names = read_state("routes.json", {"version": 1, "names": {}}).get("names")
+    return names if isinstance(names, dict) else {}
+
+
+def register_route(name: str, conversation: str) -> dict:
+    """Name a conversation for `antigravity-to: <name>`. The last registration of a name wins."""
+    name = str(name or "").strip().lower()
+    conversation = valid_uuid(conversation)
+    if not ROUTE_NAME.fullmatch(name):
+        raise ValueError("invalid_route_name")
+    if HEX_ID.fullmatch(name):
+        raise ValueError("route_name_looks_like_an_id")
+    if not conversation:
+        raise ValueError("invalid_conversation_id")
+    with topic_client.file_lock(state_path("routes.lock"), timeout=2.0):
+        value = read_state("routes.json", {"version": 1, "names": {}})
+        names = value.get("names") if isinstance(value.get("names"), dict) else {}
+        previous = (names.get(name) or {}).get("conversation") if isinstance(names.get(name), dict) else None
+        names[name] = {"conversation": conversation, "at": utc_now()}
+        write_state("routes.json", {"version": 1, "names": names})
+    log("binding.log", {"event": "route", "name": name, "conversation": conversation, "previous": previous})
+    return {"name": name, "conversation": conversation, "previous": previous}
+
+
+def drop_route(name: str, conversation: str) -> bool:
+    """Remove a name, only when it names this conversation."""
+    name = str(name or "").strip().lower()
+    conversation = valid_uuid(conversation)
+    with topic_client.file_lock(state_path("routes.lock"), timeout=2.0):
+        value = read_state("routes.json", {"version": 1, "names": {}})
+        names = value.get("names") if isinstance(value.get("names"), dict) else {}
+        entry = names.get(name)
+        if not (isinstance(entry, dict) and valid_uuid(entry.get("conversation")) == conversation):
+            return False
+        del names[name]
+        write_state("routes.json", {"version": 1, "names": names})
+    log("binding.log", {"event": "route_drop", "name": name, "conversation": conversation})
+    return True
+
+
+def resolve_target(value: str, doc: dict | None | bool = False) -> tuple[str | None, str]:
+    """(conversation, how) for an `antigravity-to:` value, or (None, why): a registered name, a conversation id, a
+    Sprite chat id, or an 8+ hex prefix that names exactly one of them."""
+    value = str(value or "").strip().lower()
+    entry = route_names().get(value)
+    if isinstance(entry, dict) and valid_uuid(entry.get("conversation")):
+        return valid_uuid(entry["conversation"]), "name"
+    if not HEX_ID.fullmatch(value):
+        return None, "address_unknown"
+    doc = sprite_chats_doc()[0] if doc is False else doc
+    chats = {}
+    for key, chat in ((doc or {}).get("chats") or {}).items():
+        if isinstance(chat, dict) and valid_uuid(chat.get("conversation_id")):
+            chats[str(key).strip().lower()] = valid_uuid(chat["conversation_id"])
+    full = valid_uuid(value)
+    if full:
+        if app_conversation(full):
+            return full, "conversation"
+        if full in chats:
+            return chats[full], "sprite_chat"
+        return None, "address_unknown"
+    hits = {conv for key, conv in chats.items() if key.startswith(value)}
+    try:
+        hits |= {path.name.lower() for path in APP_BRAIN.iterdir()
+                 if path.name.lower().startswith(value) and valid_uuid(path.name) and path.is_dir()}
+    except OSError:
+        pass
+    if len(hits) == 1:
+        return hits.pop(), "prefix"
+    return None, "address_ambiguous" if hits else "address_unknown"
+
+
+def sent_path(message_id: str) -> Path:
+    return state_path("sent") / (message_id + ".json")
+
+
+def note_sent(message_id, conversation) -> None:
+    """Record which conversation sent a message, so a reply to it goes back to that conversation."""
+    message_id, conversation = valid_uuid(message_id), valid_uuid(conversation)
+    if not message_id or not conversation:
+        return
+    topic_client.atomic_json(sent_path(message_id), {"version": 1, "conversation": conversation, "at": utc_now()})
+    cutoff = time.time() - SENT_KEEP_S
+    try:
+        for count, path in enumerate(state_path("sent").glob("*.json")):
+            if count >= SENT_PRUNE_PER_SEND:
+                break
+            if path.stat().st_mtime < cutoff:
+                path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def sent_from(message_id) -> str | None:
+    message_id = valid_uuid(message_id)
+    if not message_id:
+        return None
+    try:
+        return valid_uuid(topic_client.read_json(sent_path(message_id), 65536).get("conversation"))
+    except Exception:
+        return None
+
+
+def route_for(message: dict, doc: dict | None | bool = False) -> tuple[str | None, str]:
+    """Where addressed mail goes: (conversation, how) when it names one conversation that may take it, else (None, why),
+    and then it is unrouted mail, for the bound conversation as before NEONRELAY1."""
+    doc = sprite_chats_doc()[0] if doc is False else doc
+    value = address_value(message.get("body"))
+    if value is not None:
+        target, how = resolve_target(value, doc)
+    else:
+        target, how = sent_from(message.get("reply_to")), "reply"
+        if not target:
+            return None, "unrouted"
+    if not target:
+        return None, how
+    refused = route_refusal(target, doc)
+    return (None, refused) if refused else (target, how)
+
+
+def routed_path(message_id: str) -> Path:
+    return state_path("routed") / (message_id + ".json")
+
+
+def read_routed(message_id) -> dict | None:
+    message_id = valid_uuid(message_id)
+    if not message_id:
+        return None
+    try:
+        value = topic_client.read_json(routed_path(message_id), 65536)
+    except Exception:
+        return None
+    conversation = valid_uuid(value.get("conversation"))
+    return {**value, "conversation": conversation, "message_id": message_id} if conversation else None
+
+
+def record_route(message: dict, event_id, conversation: str, how: str) -> dict | None:
+    """Write a message's route once and return the route that stands (an earlier one wins). The file appears whole
+    (written aside, then hard-linked into place, which fails when it exists), so no lock is needed."""
+    message_id, conversation = valid_uuid(message.get("message_id")), valid_uuid(conversation)
+    if not message_id or not conversation:
+        return None
+    record = {"version": 1, "conversation": conversation, "route": how, "event_id": event_id,
+              "thread_id": str(message.get("thread_id") or ""), "sender": message.get("sender_agent_id"),
+              "created_at": message.get("created_at"), "routed_at": utc_now()}
+    path = routed_path(message_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name("." + path.name + "." + uuid.uuid4().hex + ".tmp")
+    try:
+        with temporary.open("xb") as stream:
+            stream.write(topic_client.canonical(record))
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            os.link(temporary, path)
+        except FileExistsError:
+            return read_routed(message_id)
+    finally:
+        temporary.unlink(missing_ok=True)
+    log("hook.log", {"event": "routed", "message": message_id, "conversation": conversation, "route": how,
+                     "event_id": event_id})
+    return {**record, "message_id": message_id}
+
+
+def routed_records(conversation: str | None = None) -> list[dict]:
+    """Routed mail not yet cleared (shown or expired), oldest event first; only one conversation's when named."""
+    folder = state_path("routed")
+    try:
+        paths = list(folder.glob("*.json"))
+    except OSError:
+        return []
+    out = []
+    for path in paths:
+        record = read_routed(path.stem)
+        if record and (conversation is None or record["conversation"] == conversation):
+            out.append(record)
+    return sorted(out, key=lambda record: record.get("event_id") if type(record.get("event_id")) is int else 0)
+
+
+def clear_routed(message_id: str) -> None:
+    routed_path(message_id).unlink(missing_ok=True)
+
+
 # --- addressed mail ------------------------------------------------------------------------------------------------
 
 def lobby_ids(settings: dict) -> set[str]:
@@ -300,6 +605,11 @@ class MailLane:
         self.scanned_to = 0
         self.confirmed: list[str] = []
         self.released: list[str] = []
+        self.routed: list[str] = []        # routed mail the scan passed by (NEONRELAY1)
+        self.cleared: list[str] = []       # routed records cleared: shown or expired
+        self.fetch_errors: list[str] = []
+        self.refused = ""
+        self._doc: dict | None | bool = False
 
     def __enter__(self):
         self.lock.__enter__()
@@ -371,6 +681,10 @@ class MailLane:
                     claim = read_claim(message_id)
                     if claim and claim.get("state") == "shown":
                         pass
+                    elif self.route(message, event_id, claim):
+                        # Mail for one conversation: its routed record keeps it until that conversation shows it, so
+                        # the floor passes it and it never holds back the other mail (routed_mail delivers it).
+                        self.routed.append(message_id)
                     else:
                         floor_blocked = True
                         if not claim and len(self.items) < max_items:
@@ -382,6 +696,65 @@ class MailLane:
                 break
         self.state["floor"] = floor
         return self.items
+
+    def sprite_doc(self) -> dict | None:
+        if self._doc is False:
+            self._doc = sprite_chats_doc()[0]
+        return self._doc
+
+    def route(self, message: dict, event_id, claim: dict | None) -> bool:
+        """True when the message is mail for one conversation: it has a routed record, or it names one now and gets one.
+        A message already claimed as unrouted mail stays unrouted (it is in flight in some conversation)."""
+        if read_routed(message.get("message_id")):
+            return True
+        if claim:
+            return False
+        try:
+            target, how = route_for(message, self.sprite_doc())
+            return bool(target) and record_route(message, event_id, target, how) is not None
+        except (OSError, topic_client.TopicError) as error:
+            # The route could not be written: the mail stays unrouted, for the bound conversation as before.
+            self.fetch_errors.append("route_" + (error.code if isinstance(error, topic_client.TopicError)
+                                                 else type(error).__name__))
+            return False
+
+    def routed_mail(self, max_items: int = MAIL_ITEMS_PER_HOOK) -> list[dict]:
+        """This conversation's routed mail that no conversation has shown or holds pending, fetched from the Relay. Shown
+        and expired records are cleared. A conversation that may no longer take routed mail gets none (fail closed)."""
+        if not self.conversation or max_items <= 0:
+            return []
+        records = routed_records(self.conversation)
+        if not records:
+            return []
+        self.refused = route_refusal(self.conversation, self.sprite_doc())
+        out = []
+        for record in records:
+            message_id = record["message_id"]
+            claim = read_claim(message_id)
+            if (claim and claim.get("state") == "shown") or _age_s(record.get("created_at")) > MAIL_MAX_AGE_S:
+                clear_routed(message_id)
+                self.cleared.append(message_id)
+                continue
+            if self.refused or claim or len(out) >= max_items:
+                continue   # a pending claim is settled by its conversation's next hook (settle_pending)
+            message = self.fetch(record)
+            if message is not None:
+                out.append({"event_id": record.get("event_id"), "message": message, "route": record.get("route")})
+        return out
+
+    def fetch(self, record: dict) -> dict | None:
+        message_id, thread = record["message_id"], valid_uuid(record.get("thread_id"))
+        try:
+            if not thread:
+                raise topic_client.TopicError("invalid_routed_record")
+            message = self.transport.request("GET", f"/v1/topics/{thread}/messages/{message_id}").get("message")
+            if not (isinstance(message, dict) and valid_uuid(message.get("message_id")) == message_id
+                    and addressed(message, self.global_topics)):
+                raise topic_client.TopicError("routed_message_mismatch")
+            return message
+        except Exception as error:  # noqa: BLE001 - the record stays; the next hook tries again
+            self.fetch_errors.append(error.code if isinstance(error, topic_client.TopicError) else type(error).__name__)
+            return None
 
     def claim(self, items: list[dict], marker: str, how: str) -> None:
         for item in items:
@@ -406,7 +779,9 @@ class MailLane:
 
 
 def unshown_addressed(transport, settings: dict) -> list[dict]:
-    """Read-only for the sidecar: addressed items after the floor that are not shown (pending counts as unshown)."""
+    """For the sidecar: unrouted addressed items after the floor that are not shown (pending counts as unshown). Mail
+    that names one conversation gets its routed record here (the sidecar may have been down when it came) and is left
+    out; routed_records() lists it. Nothing else is written."""
     floor = read_state("mail.json", {"version": 1, "floor": 0}).get("floor", 0)
     lane = MailLane(transport, None, None, settings)
     lane.state = {"version": 1, "floor": floor if type(floor) is int else 0}
@@ -422,8 +797,11 @@ def unshown_addressed(transport, settings: dict) -> list[dict]:
                     and valid_uuid(message.get("message_id")) and addressed(message, lane.global_topics)
                     and _age_s(message.get("created_at")) <= MAIL_MAX_AGE_S):
                 claim = read_claim(valid_uuid(message["message_id"]))
-                if not claim or claim.get("state") != "shown":
-                    result.append({"event_id": event.get("event_id"), "message": message, "claim": claim})
+                if claim and claim.get("state") == "shown":
+                    continue
+                if lane.route(message, event.get("event_id"), claim):
+                    continue
+                result.append({"event_id": event.get("event_id"), "message": message, "claim": claim})
         if len(events) < MAIL_PAGE_LIMIT:
             break
     return result
@@ -436,15 +814,16 @@ def _clip(text: str, limit: int) -> tuple[str, bool]:
     return (text, False) if len(text) <= limit else (text[:limit], True)
 
 
-def render(mail: list[dict], topics: list[dict], marker: str) -> str:
-    lines = [BANNER, TRUST_LINE, f"(relay-desk-delivery:{marker})"]
+def render(mail: list[dict], topics: list[dict], marker: str, note: str = "") -> str:
+    lines = [BANNER, TRUST_LINE, *([note] if note else []), f"(relay-desk-delivery:{marker})"]
     if mail:
         lines.append("<relay-desk-peer-mail>")
         for item in mail:
             message = item["message"]
             topic, message_id = message.get("thread_id"), message.get("message_id")
             body, cut = _clip(message.get("body", ""), BODY_LIMIT)
-            lines.append(f"[mail topic={topic} message={message_id} event={item['event_id']}] "
+            routed = f" routed-here={item['route']}" if item.get("route") else ""
+            lines.append(f"[mail topic={topic} message={message_id} event={item['event_id']}{routed}] "
                          f"from {message.get('sender_agent_id')} ({message.get('type')}, {message.get('created_at')}):")
             lines.append(body)
             if cut:
@@ -503,6 +882,11 @@ def hook(event: str, payload: dict, stream, *, profile=None, environ=os.environ)
                                                            deadline=time.monotonic() + 4.0)
                         handler = _pre_invocation if event == "PreInvocation" else _stop
                         answer, after_write = handler(held, transport, settings, payload, record)
+                elif (why in ROUTED_ONLY and event in {"PreInvocation", "Stop"} and record["conversation"]
+                      and routed_records(record["conversation"])):
+                    # NEONRELAY1: a Sprite conversation (or one with no user input) takes only mail routed to it. With
+                    # none waiting, which is the usual case, this hook reads one small folder and calls nothing.
+                    answer, after_write = _routed_only(held, event, profile, payload, record)
             except Exception as error:  # noqa: BLE001 - Relay never blocks or fails Antigravity
                 record["error"] = error.code if isinstance(error, topic_client.TopicError) else type(error).__name__
                 answer, after_write = {}, []
@@ -539,15 +923,18 @@ def _pre_invocation(held, transport, settings, payload, record):
     lane = held.enter_context(MailLane(transport, conversation, app_transcript(payload), settings))
     lane.settle_pending()
     mail = lane.scan()
+    mail += lane.routed_mail(MAIL_ITEMS_PER_HOOK - len(mail))
     reader = held.enter_context(topic_client.Reader(
         AGENT, topic_client.reader_key(os.getenv("RELAY_TOPIC_READER"), {"conversationId": conversation})))
     result = topic_client.collect(transport, reader, max_topics=4, page_limit=3)
     topics = [item for item in result["items"]
               if item.get("sender_agent_id") != AGENT
               and valid_uuid(item.get("message_id")) not in lane.addressed_ids
-              and not (valid_uuid(item.get("message_id")) and read_claim(valid_uuid(item["message_id"])))]
+              and not (valid_uuid(item.get("message_id")) and read_claim(valid_uuid(item["message_id"])))
+              and not read_routed(item.get("message_id"))]
     record.update(mail=[item["message"]["message_id"] for item in mail], topics=len(topics),
                   confirmed=lane.confirmed, released=lane.released, mail_floor=lane.state["floor"])
+    _note_routes(record, lane)
     if not mail and not topics:
         return {}, [lane.commit, reader.commit]
     marker = new_marker(conversation, "PreInvocation")
@@ -564,10 +951,11 @@ def _stop(held, transport, settings, payload, record):
     lane.settle_pending()
     record.update(confirmed=lane.confirmed, released=lane.released)
     bound = bound_conversation()
+    notify = _always(lambda: record.__setitem__("notified", notify_wake("Stop", conversation)))
     if conversation != bound:
         record["stop"] = "not_bound"
-        return {}, [lane.commit]
-    notify = _always(lambda: record.__setitem__("notified", notify_wake("Stop", conversation)))
+        # Mail routed to this conversation that came during its last model call: the sidecar wakes it (NEONRELAY1).
+        return {}, [lane.commit, *([notify] if routed_records(conversation) else [])]
     if reason != "NO_TOOL_CALL":
         record["stop"] = "not_normal_end"
         return {}, [lane.commit, notify]
@@ -581,7 +969,9 @@ def _stop(held, transport, settings, payload, record):
         record["stop"] = "continue_cap"
         return {}, [lane.commit, notify]
     mail = lane.scan()
+    mail += lane.routed_mail(MAIL_ITEMS_PER_HOOK - len(mail))
     record.update(mail=[item["message"]["message_id"] for item in mail], mail_floor=lane.state["floor"])
+    _note_routes(record, lane)
     if not mail:
         record["stop"] = "allow"
         return {}, [lane.commit, notify]
@@ -595,6 +985,43 @@ def _stop(held, transport, settings, payload, record):
     # unconfirmed and the sidecar wakes the conversation, whose next hook offers it again.
     return ({"decision": "continue", "reason": render(mail, [], marker)},
             [lambda: lane.claim(mail, marker, "Stop"), lane.commit, count_turn, notify])
+
+
+def _note_routes(record: dict, lane: MailLane) -> None:
+    for key, value in (("routed", lane.routed), ("routed_cleared", lane.cleared), ("routed_refused", lane.refused),
+                       ("fetch_errors", lane.fetch_errors)):
+        if value:
+            record[key] = value
+
+
+def _routed_only(held, event, profile, payload, record):
+    """A conversation that takes only mail routed to it (NEONRELAY1): a Sprite chat's conversation, or one with no user
+    input. PreInvocation shows its routed mail, with no topic posts and no unrouted mail, and never moves the shared
+    floor. Stop never continues the turn (the Sprite bridge's own Stop decides how a member's turn ends); it tells the
+    sidecar, which wakes the conversation once it is idle."""
+    conversation = record["conversation"]
+    record["lane"] = "routed_only"
+    if event == "Stop":
+        record["stop"] = "routed_waiting"
+        return {}, [_always(lambda: record.__setitem__("notified", notify_wake("Stop", conversation)))]
+    settings = topic_client.load_settings(profile)
+    record["topic_routing"] = settings["enabled"]
+    if not settings["enabled"]:
+        return {}, []
+    transport = topic_client.Transport(AGENT, settings=settings, timeout=1.0, deadline=time.monotonic() + 4.0)
+    lane = held.enter_context(MailLane(transport, conversation, app_transcript(payload), settings))
+    lane.settle_pending()
+    mail = lane.routed_mail()
+    record.update(mail=[item["message"]["message_id"] for item in mail], confirmed=lane.confirmed,
+                  released=lane.released)
+    _note_routes(record, lane)
+    if not mail:
+        return {}, []
+    marker = new_marker(conversation, "PreInvocation")
+    record["marker"] = marker
+    note = SPRITE_NOTE if record.get("attended") == "sprite_conversation" else ""
+    answer = {"injectSteps": [{"systemMessage": {"systemMessage": render(mail, [], marker, note)}}]}
+    return answer, [lambda: lane.claim(mail, marker, "PreInvocation")]
 
 
 def read_payload(stdin) -> dict:

@@ -85,7 +85,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class Transport:
-    def __init__(self, agent, settings=None, timeout=2.0, protected=False, deadline=None):
+    def __init__(self, agent, settings=None, timeout=15.0, protected=False, deadline=None):
         if not isinstance(agent, str) or not AGENT_PATTERN.fullmatch(agent):
             raise TopicError('invalid_agent')
         self.agent = agent
@@ -105,10 +105,13 @@ class Transport:
 
     def _protected_token(self):
         if self._token is None:
-            result = subprocess.run([sys.executable,
-                str(SERVER_MANAGER_DIR / 'credman.py'), 'get',
-                'agent_coordination_' + self.agent], stdin=subprocess.DEVNULL,
-                capture_output=True, text=True, timeout=min(3, self.remaining()))
+            try:
+                result = subprocess.run([sys.executable,
+                    str(SERVER_MANAGER_DIR / 'credman.py'), 'get',
+                    'agent_coordination_' + self.agent], stdin=subprocess.DEVNULL,
+                    capture_output=True, text=True, timeout=min(10.0, self.remaining()))
+            except subprocess.TimeoutExpired:
+                raise TopicError('protected_credential_timeout') from None
             if result.returncode or not result.stdout.strip():
                 raise TopicError('protected_credential_unavailable')
             self._token = result.stdout.strip()
@@ -441,7 +444,7 @@ def hook_main(agent, event, payload, *, profile=None, stream=None):
     try:
         settings = load_settings(profile)
         if not settings['enabled']: return 0
-        transport = Transport(agent, settings=settings, timeout=1.0, deadline=time.monotonic() + 4.5)
+        transport = Transport(agent, settings=settings, timeout=2.0, deadline=time.monotonic() + 6.0)
         transport.selection_cwd = payload.get('cwd') if isinstance(payload.get('cwd'), str) else None
         key = reader_key(os.getenv('RELAY_TOPIC_READER'), payload)
         with Reader(agent, key) as reader:

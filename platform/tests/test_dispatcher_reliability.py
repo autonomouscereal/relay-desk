@@ -1345,7 +1345,11 @@ class DispatcherReliabilityTests(unittest.IsolatedAsyncioTestCase):
         with (
             mock.patch.object(self.module, "MAX_AGENT_WORKERS", 2),
             mock.patch.object(dispatcher, "dispatch_one", side_effect=dispatch),
-            mock.patch.object(dispatcher, "checkpoint_agent", side_effect=checkpoint),
+            mock.patch.object(
+                dispatcher,
+                "checkpoint_agent_async",
+                new=mock.AsyncMock(side_effect=checkpoint),
+            ),
         ):
             with self.assertRaises(Exception):
                 await dispatcher.process_pending(
@@ -1359,6 +1363,176 @@ class DispatcherReliabilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(sibling_started.is_set())
         self.assertTrue(sibling_cancelled.is_set())
         self.assertNotIn(second_key, handled)
+
+
+class DispatcherPerfAndVaultTests(unittest.IsolatedAsyncioTestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.module = load_module(
+            "relay_dispatcher_perf_vault_test",
+            PLATFORM_ROOT / "deploy" / "dispatcher.py",
+        )
+
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.original_state_path = self.module.STATE_PATH
+        self.module.STATE_PATH = Path(self.directory.name) / "state.json"
+
+    def tearDown(self) -> None:
+        self.module.STATE_PATH = self.original_state_path
+        self.directory.cleanup()
+
+    async def test_token_cache_ttl_and_401_invalidation(self) -> None:
+        dispatcher = self.module.Dispatcher()
+        manifest = {"agent_id": "codex", "token_vault_key": "agent_key"}
+        clock = [100.0]
+        tokens = iter(("tok-1", "tok-2", "tok-3"))
+        read_threads: list[int] = []
+
+        def fake_read(key: str) -> str:
+            self.assertEqual(key, "agent_key")
+            import threading
+
+            read_threads.append(threading.get_ident())
+            return next(tokens)
+
+        class FakeResponse:
+            def __init__(self, status: int, payload: dict[str, object]) -> None:
+                self.status = status
+                self._payload = payload
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return False
+
+            async def text(self) -> str:
+                return json.dumps(self._payload)
+
+        seen_auth: list[str] = []
+        statuses = iter((200, 200, 401, 200, 200))
+
+        class FakeSession:
+            def request(self, _method, _url, *, headers, **_kwargs):
+                seen_auth.append(headers["Authorization"])
+                status = next(statuses)
+                return FakeResponse(status, {"ok": status < 400, "error": {"code": "unauthorized"}})
+
+        import threading
+
+        loop_thread = threading.get_ident()
+        with (
+            mock.patch.object(self.module, "TOKEN_CACHE_TTL_SECONDS", 120.0),
+            mock.patch.object(self.module.time, "monotonic", side_effect=lambda: clock[0]),
+            mock.patch.object(self.module, "read_vault_secret", side_effect=fake_read) as reader,
+        ):
+            session = FakeSession()
+            await dispatcher.request(session, manifest, "GET", "/v1/inbox")
+            clock[0] += 60.0
+            await dispatcher.request(session, manifest, "GET", "/v1/inbox")
+            self.assertEqual(reader.call_count, 1)
+
+            with self.assertRaises(self.module.RelayHttpError) as raised:
+                await dispatcher.request(session, manifest, "GET", "/v1/inbox")
+            self.assertEqual(raised.exception.status, 401)
+            # Immediate invalidation forces a refresh on the very next request.
+            await dispatcher.request(session, manifest, "GET", "/v1/inbox")
+            self.assertEqual(reader.call_count, 2)
+
+            # Expiry triggers refresh after TTL elapses.
+            clock[0] += 121.0
+            await dispatcher.request(session, manifest, "GET", "/v1/inbox")
+            self.assertEqual(reader.call_count, 3)
+
+        self.assertEqual(
+            seen_auth,
+            ["Bearer tok-1", "Bearer tok-1", "Bearer tok-1", "Bearer tok-2", "Bearer tok-3"],
+        )
+        self.assertTrue(all(tid != loop_thread for tid in read_threads))
+
+    async def test_stale_401_does_not_evict_refreshed_token(self) -> None:
+        dispatcher = self.module.Dispatcher()
+        dispatcher._token_cache["agent_key"] = ("tok-new", 9999.0)
+        dispatcher._invalidate_cached_token("agent_key", expected="tok-old")
+        self.assertEqual(dispatcher._token_cache["agent_key"][0], "tok-new")
+        dispatcher._invalidate_cached_token("agent_key", expected="tok-new")
+        self.assertNotIn("agent_key", dispatcher._token_cache)
+
+    async def test_vault_failure_maps_to_vault_error_class(self) -> None:
+        dispatcher = self.module.Dispatcher()
+        manifest = {"agent_id": "codex", "token_vault_key": "agent_key"}
+        with mock.patch.object(self.module, "read_vault_secret", return_value=""):
+            with self.assertRaises(self.module.VaultUnavailableError) as missing:
+                await dispatcher._get_cached_token("agent_key")
+        self.assertEqual(dispatcher._error_details(missing.exception), ("vault", "VaultUnavailableError", True))
+
+        with mock.patch.object(
+            self.module, "read_vault_secret", side_effect=TimeoutError("credman timed out")
+        ):
+            with self.assertRaises(self.module.VaultUnavailableError) as timed_out:
+                await dispatcher._get_cached_token(manifest["token_vault_key"])
+        self.assertEqual(dispatcher._error_details(timed_out.exception), ("vault", "VaultUnavailableError", True))
+
+    async def test_compact_json_and_save_async_writes_off_loop_with_coalescing(self) -> None:
+        import threading
+
+        dispatcher = self.module.Dispatcher()
+        dispatcher.state = {"agents": {"codex": {"handled": [], "last_poll": "t0", "work_records": {}}}}
+        write_threads: list[int] = []
+        real_write = self.module._atomic_write_encoded
+
+        def capture_write(path, encoded):
+            write_threads.append(threading.get_ident())
+            real_write(path, encoded)
+
+        clock = [500.0]
+        loop_thread = threading.get_ident()
+        with (
+            mock.patch.object(self.module, "_atomic_write_encoded", side_effect=capture_write),
+            mock.patch.object(self.module.time, "monotonic", side_effect=lambda: clock[0]),
+        ):
+            await dispatcher.save_async()
+            raw = self.module.STATE_PATH.read_text(encoding="utf-8")
+            self.assertNotIn("\n  ", raw)
+            self.assertEqual(raw.count("\n"), 1)
+
+            clock[0] += 1.0
+            dispatcher.state["agents"]["codex"]["last_poll"] = "t1"
+            await dispatcher.save_async()
+            self.assertEqual(len(write_threads), 1)
+
+            dispatcher.state["agents"]["codex"]["handled"].append("message:1")
+            await dispatcher.save_async()
+            self.assertEqual(len(write_threads), 2)
+        self.assertTrue(all(tid != loop_thread for tid in write_threads))
+
+    def test_prune_work_records_caps_only_terminal_and_preserves_handled(self) -> None:
+        dispatcher = self.module.Dispatcher()
+        records: dict[str, dict[str, object]] = {}
+        handled = []
+        for i in range(15):
+            key = f"message:active-{i}"
+            records[key] = {"phase": "queued", "created_at": f"2026-01-01T00:00:{i:02d}Z"}
+        for i in range(12):
+            key = f"message:done-{i:02d}"
+            records[key] = {
+                "phase": "published",
+                "completed_at": f"2026-01-01T01:{i:02d}:00Z",
+            }
+            handled.append(key)
+        agent_state = {"work_records": records, "handled": handled}
+        with mock.patch.object(self.module, "MAX_TERMINAL_WORK_RECORDS", 5):
+            dispatcher._prune_work_records(agent_state)
+        remaining = agent_state["work_records"]
+        active_remaining = [k for k in remaining if k.startswith("message:active-")]
+        done_remaining = sorted(k for k in remaining if k.startswith("message:done-"))
+        self.assertEqual(len(active_remaining), 15)
+        self.assertEqual(
+            done_remaining,
+            [f"message:done-{i:02d}" for i in range(7, 12)],
+        )
+        self.assertEqual(agent_state["handled"], handled)
 
 
 if __name__ == "__main__":

@@ -217,11 +217,18 @@ async def messages(request):
         raise ApiError(422,'invalid_cursor','tail=true and after are mutually exclusive')
     async with request.app['database'].require_pool().acquire() as connection:
         await topic_for_actor(connection,topic_id,actor)
-        rows=await connection.fetch('''SELECT e.event_id,m.* FROM agent_coordination.messages m
-            JOIN LATERAL(SELECT event_id FROM agent_coordination.events
-                WHERE message_id=m.message_id AND event_type IN ('MESSAGE_POSTED','CHANNEL_MESSAGE_POSTED')
-                ORDER BY event_id LIMIT 1) e ON true
-            WHERE m.thread_id=$1 AND e.event_id>$2
+        rows=await connection.fetch('''SELECT e.event_id,m.* FROM agent_coordination.events e
+            JOIN agent_coordination.messages m
+              ON m.message_id=e.message_id AND m.thread_id=e.thread_id
+            WHERE e.thread_id=$1 AND e.event_id>$2
+              AND e.message_id IS NOT NULL
+              AND e.event_type IN ('MESSAGE_POSTED','CHANNEL_MESSAGE_POSTED')
+              AND NOT EXISTS (
+                  SELECT 1 FROM agent_coordination.events prev
+                  WHERE prev.message_id=e.message_id
+                    AND prev.event_type IN ('MESSAGE_POSTED','CHANNEL_MESSAGE_POSTED')
+                    AND prev.event_id<e.event_id
+              )
               AND ($4 OR m.sender_agent_id=$5 OR $5=ANY(m.recipients))
             ORDER BY ''' + ('e.event_id DESC' if tail=='true' else 'e.event_id') + ' LIMIT $3',
             topic_id,after,limit+1,actor.is_admin,actor.agent_id)

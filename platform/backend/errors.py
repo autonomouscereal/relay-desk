@@ -69,6 +69,13 @@ async def error_middleware(request: web.Request, handler):
             "database_unavailable",
             "PostgreSQL is unavailable",
         ).response()
+    except (TimeoutError, asyncpg.QueryCanceledError) as exc:
+        LOG.warning("PostgreSQL request timed out (%s)", type(exc).__name__)
+        response = ApiError(
+            504,
+            "database_timeout",
+            "Database request timed out",
+        ).response()
     except asyncpg.UniqueViolationError as exc:
         LOG.info("Uniqueness conflict: %s", exc.constraint_name)
         response = ApiError(

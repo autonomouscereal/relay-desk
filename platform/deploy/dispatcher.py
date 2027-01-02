@@ -20,6 +20,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections import deque
 from datetime import UTC, datetime
@@ -50,7 +51,13 @@ _VOLATILE_TOP_FIELDS = frozenset({"updated_at"})
 _VOLATILE_AGENT_FIELDS = frozenset({"last_poll"})
 MAX_ATTEMPTS = max(1, int(os.getenv("RELAY_DISPATCH_MAX_ATTEMPTS", "3")))
 MAX_HANDLED = max(100, int(os.getenv("RELAY_DISPATCH_HANDLED_LIMIT", "5000")))
+MAX_TERMINAL_WORK_RECORDS = max(
+    100, int(os.getenv("RELAY_DISPATCH_TERMINAL_WORK_LIMIT", "1000"))
+)
 MAX_FAILURES = max(100, int(os.getenv("RELAY_DISPATCH_FAILURE_LIMIT", "1000")))
+TOKEN_CACHE_TTL_SECONDS = max(
+    0.0, min(600.0, float(os.getenv("RELAY_DISPATCH_TOKEN_CACHE_TTL_SECONDS", "120")))
+)
 MAX_THREAD_REPLIES = max(1, int(os.getenv("RELAY_DISPATCH_MAX_THREAD_REPLIES", "8")))
 THREAD_WINDOW_SECONDS = max(
     60, int(os.getenv("RELAY_DISPATCH_THREAD_WINDOW_SECONDS", "300"))
@@ -289,6 +296,10 @@ class RunnerFailure(RuntimeError):
         super().__init__(f"{self.code} stderr_sha256={stderr_digest}")
 
 
+class VaultUnavailableError(RuntimeError):
+    """Raised when a bearer token cannot be retrieved from the credential vault."""
+
+
 def utc_now() -> str:
     return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
@@ -335,15 +346,14 @@ def _replace_with_retry(source: str, destination: Path) -> None:
             time.sleep(min(0.02, remaining))
 
 
-def atomic_write_json(path: Path, value: Any) -> None:
+def _atomic_write_encoded(path: Path, encoded: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temp_name = tempfile.mkstemp(
         prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
     )
     try:
         with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
-            json.dump(value, stream, ensure_ascii=False, indent=2)
-            stream.write("\n")
+            stream.write(encoded)
             stream.flush()
             os.fsync(stream.fileno())
         _replace_with_retry(temp_name, path)
@@ -352,6 +362,11 @@ def atomic_write_json(path: Path, value: Any) -> None:
             os.unlink(temp_name)
         except FileNotFoundError:
             pass
+
+
+def atomic_write_json(path: Path, value: Any) -> None:
+    encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n"
+    _atomic_write_encoded(path, encoded)
 
 
 def load_json(path: Path, default: Any) -> Any:
@@ -1022,14 +1037,18 @@ class Dispatcher:
         self.state = load_dispatcher_state(STATE_PATH)
         self._saved_fingerprint: str | None = None
         self._saved_at = 0.0
+        self._save_lock = asyncio.Lock()
+        self._write_lock = threading.Lock()
+        self._token_cache: dict[str, tuple[str, float]] = {}
+        self._token_locks: dict[str, asyncio.Lock] = {}
         self.runner_slots = asyncio.Semaphore(MAX_CONCURRENT_RUNNERS)
         self.agent_slots = asyncio.Semaphore(MAX_CONCURRENT_AGENTS)
 
     def stop(self) -> None:
         self.stop_event.set()
 
-    def _durable_fingerprint(self) -> str:
-        """The state without its heartbeat fields, as the bytes a save would compare."""
+    def _durable_view(self) -> dict[str, Any]:
+        """The state without its heartbeat fields."""
 
         durable: dict[str, Any] = {
             key: value for key, value in self.state.items() if key not in _VOLATILE_TOP_FIELDS
@@ -1044,7 +1063,19 @@ class Dispatcher:
                 )
                 for agent_id, agent in agents.items()
             }
-        return json.dumps(durable, ensure_ascii=False, separators=(",", ":"))
+        return durable
+
+    def _durable_fingerprint(self) -> str:
+        """SHA-256 digest of the state without its heartbeat fields."""
+
+        encoded = json.dumps(
+            self._durable_view(), ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
+    def _write_state_file(self, encoded: str) -> None:
+        with self._write_lock:
+            _atomic_write_encoded(STATE_PATH, encoded)
 
     def save(self, force: bool = False) -> None:
         fingerprint = self._durable_fingerprint()
@@ -1055,9 +1086,35 @@ class Dispatcher:
         ):
             return
         self.state["updated_at"] = utc_now()
-        atomic_write_json(STATE_PATH, self.state)
+        with self._write_lock:
+            atomic_write_json(STATE_PATH, self.state)
         self._saved_fingerprint = fingerprint
         self._saved_at = time.monotonic()
+
+    async def save_async(self, force: bool = False) -> None:
+        async with self._save_lock:
+            # Snapshot durable state atomically on the event loop thread so
+            # concurrent tasks cannot mutate dicts mid-serialization; hash and
+            # perform disk I/O/fsync/replace retries in a worker thread.
+            durable_json = json.dumps(
+                self._durable_view(), ensure_ascii=False, separators=(",", ":")
+            )
+            fingerprint = await asyncio.to_thread(
+                lambda: hashlib.sha256(durable_json.encode("utf-8")).hexdigest()
+            )
+            if (
+                not force
+                and fingerprint == self._saved_fingerprint
+                and time.monotonic() - self._saved_at < HEARTBEAT_SAVE_SECONDS
+            ):
+                return
+            self.state["updated_at"] = utc_now()
+            encoded = (
+                json.dumps(self.state, ensure_ascii=False, separators=(",", ":")) + "\n"
+            )
+            await asyncio.to_thread(self._write_state_file, encoded)
+            self._saved_fingerprint = fingerprint
+            self._saved_at = time.monotonic()
 
     @staticmethod
     def _durable_dict(
@@ -1156,8 +1213,8 @@ class Dispatcher:
         handled.append(work_key)
         handled_set.add(work_key)
 
-    def checkpoint_agent(
-        self,
+    @staticmethod
+    def _apply_checkpoint(
         agent_state: dict[str, Any],
         handled: deque[str],
         *,
@@ -1170,7 +1227,28 @@ class Dispatcher:
         elif stream == "event" and cursor is not None:
             agent_state["event_cursor"] = cursor
         agent_state["handled"] = list(handled)
+
+    def checkpoint_agent(
+        self,
+        agent_state: dict[str, Any],
+        handled: deque[str],
+        *,
+        stream: str | None = None,
+        cursor: int | None = None,
+    ) -> None:
+        self._apply_checkpoint(agent_state, handled, stream=stream, cursor=cursor)
         self.save()
+
+    async def checkpoint_agent_async(
+        self,
+        agent_state: dict[str, Any],
+        handled: deque[str],
+        *,
+        stream: str | None = None,
+        cursor: int | None = None,
+    ) -> None:
+        self._apply_checkpoint(agent_state, handled, stream=stream, cursor=cursor)
+        await self.save_async()
 
     @staticmethod
     def _record_due(record: dict[str, Any], now: float | None = None) -> bool:
@@ -1184,6 +1262,8 @@ class Dispatcher:
     def _error_details(exc: Exception) -> tuple[str, str, bool]:
         """Return error class, nonsecret code, and whether retry is safe."""
 
+        if isinstance(exc, VaultUnavailableError):
+            return "vault", type(exc).__name__, True
         if isinstance(exc, RunnerFailure):
             return "runner", exc.code, True
         if isinstance(exc, RelayHttpError):
@@ -1233,16 +1313,30 @@ class Dispatcher:
             return
         if not isinstance(records, dict):
             raise RuntimeError("dispatcher work records are malformed")
-        if len(records) <= MAX_HANDLED:
-            return
         terminal = [
-            key
+            (key, value)
             for key, value in records.items()
             if isinstance(value, dict) and value.get("phase") in TERMINAL_WORK_PHASES
         ]
-        for key in terminal:
-            if len(records) <= MAX_HANDLED:
-                break
+        excess = len(terminal) - MAX_TERMINAL_WORK_RECORDS
+        if excess <= 0:
+            return
+        # Evict oldest terminal records first; never drop non-terminal records
+        # or entries in handled (deduplication journal).
+        terminal.sort(
+            key=lambda item: (
+                str(
+                    item[1].get("completed_at")
+                    or item[1].get("failed_at")
+                    or item[1].get("quarantined_at")
+                    or item[1].get("updated_at")
+                    or item[1].get("created_at")
+                    or ""
+                ),
+                item[0],
+            )
+        )
+        for key, _value in terminal[:excess]:
             records.pop(key, None)
 
     async def initialize_at_current(self, *, force: bool = False) -> None:
@@ -1294,20 +1388,17 @@ class Dispatcher:
                     agent_id=agent_id,
                     event_id=newest,
                 )
-        self.save()
+        await self.save_async()
 
     @staticmethod
-    def auth_headers(
-        manifest: dict[str, Any], idempotency_key: str = ""
-    ) -> dict[str, str]:
+    def _require_vault_key(manifest: dict[str, Any]) -> str:
         vault_key = manifest.get("token_vault_key")
         if not isinstance(vault_key, str) or not vault_key.strip():
-            raise RuntimeError("dispatcher token vault key is not configured")
-        token = read_vault_secret(vault_key.strip())
-        if not token:
-            raise RuntimeError(
-                "dispatcher bearer token is unavailable from its vault key"
-            )
+            raise VaultUnavailableError("dispatcher token vault key is not configured")
+        return vault_key.strip()
+
+    @staticmethod
+    def _build_auth_headers(token: str, idempotency_key: str = "") -> dict[str, str]:
         result = {
             "Accept": "application/json",
             "Authorization": f"Bearer {token}",
@@ -1316,6 +1407,57 @@ class Dispatcher:
         if idempotency_key:
             result["Idempotency-Key"] = idempotency_key
         return result
+
+    @staticmethod
+    def auth_headers(
+        manifest: dict[str, Any], idempotency_key: str = ""
+    ) -> dict[str, str]:
+        vault_key = Dispatcher._require_vault_key(manifest)
+        token = read_vault_secret(vault_key)
+        if not token:
+            raise VaultUnavailableError(
+                "dispatcher bearer token is unavailable from its vault key"
+            )
+        return Dispatcher._build_auth_headers(token, idempotency_key)
+
+    def _invalidate_cached_token(
+        self, vault_key: str, *, expected: str | None = None
+    ) -> None:
+        entry = self._token_cache.get(vault_key)
+        if entry is None:
+            return
+        if expected is None or entry[0] == expected:
+            self._token_cache.pop(vault_key, None)
+
+    async def _get_cached_token(self, vault_key: str) -> str:
+        now = time.monotonic()
+        entry = self._token_cache.get(vault_key)
+        if entry is not None and entry[1] > now:
+            return entry[0]
+        lock = self._token_locks.setdefault(vault_key, asyncio.Lock())
+        async with lock:
+            now = time.monotonic()
+            entry = self._token_cache.get(vault_key)
+            if entry is not None and entry[1] > now:
+                return entry[0]
+            try:
+                token = await asyncio.to_thread(read_vault_secret, vault_key)
+            except VaultUnavailableError:
+                raise
+            except Exception as exc:
+                raise VaultUnavailableError(
+                    f"dispatcher bearer token lookup failed ({type(exc).__name__})"
+                ) from exc
+            if not token:
+                raise VaultUnavailableError(
+                    "dispatcher bearer token is unavailable from its vault key"
+                )
+            if TOKEN_CACHE_TTL_SECONDS > 0:
+                self._token_cache[vault_key] = (
+                    token,
+                    time.monotonic() + TOKEN_CACHE_TTL_SECONDS,
+                )
+            return token
 
     async def request(
         self,
@@ -1326,7 +1468,9 @@ class Dispatcher:
         payload: dict[str, Any] | None = None,
         idempotency_key: str = "",
     ) -> dict[str, Any]:
-        headers = self.auth_headers(manifest, idempotency_key)
+        vault_key = self._require_vault_key(manifest)
+        token = await self._get_cached_token(vault_key)
+        headers = self._build_auth_headers(token, idempotency_key)
         timeout = aiohttp.ClientTimeout(total=10)
         async with session.request(
             method,
@@ -1341,6 +1485,8 @@ class Dispatcher:
             except json.JSONDecodeError:
                 value = {"invalid_json_response": True}
             if response.status >= 400:
+                if response.status == 401:
+                    self._invalidate_cached_token(vault_key, expected=token)
                 code = "unknown"
                 if isinstance(value, dict) and isinstance(value.get("error"), dict):
                     candidate = value["error"].get("code")
@@ -2205,7 +2351,7 @@ class Dispatcher:
                 ),
             )
             self._clear_retry(record)
-            self.save()
+            await self.save_async()
         return await self._publish_frozen_record(
             session, manifest, work, work_key, agent_state, attempts, record
         )
@@ -2234,7 +2380,7 @@ class Dispatcher:
                 "quarantined_frozen_request",
                 int(record.get("runner_attempts", 0) or 0),
             )
-            self.save()
+            await self.save_async()
             safe_log(
                 "dispatch_frozen_request_quarantined",
                 agent_id=manifest.get("agent_id"),
@@ -2249,7 +2395,7 @@ class Dispatcher:
         record[counter_key] = count
         record["phase"] = "reply_posting" if kind == "reply" else "notice_posting"
         record["publish_started_at"] = utc_now()
-        self.save()
+        await self.save_async()
         try:
             if kind == "reply":
                 response = await self.publish_reply(
@@ -2291,7 +2437,7 @@ class Dispatcher:
                         "needs_user_published",
                         int(record.get("runner_attempts", 0) or 0),
                     )
-                self.save()
+                await self.save_async()
                 safe_log(
                     "dispatch_commit_observed",
                     agent_id=manifest.get("agent_id"),
@@ -2345,7 +2491,7 @@ class Dispatcher:
                     "idempotency_conflict_quarantined",
                     int(record.get("runner_attempts", 0) or 0),
                 )
-                self.save()
+                await self.save_async()
                 safe_log(
                     "dispatch_idempotency_quarantined",
                     agent_id=manifest.get("agent_id"),
@@ -2369,7 +2515,7 @@ class Dispatcher:
                     "permanent_publish_failure",
                     int(record.get("runner_attempts", 0) or 0),
                 )
-                self.save()
+                await self.save_async()
                 safe_log(
                     "dispatch_publish_permanent_failure",
                     agent_id=manifest.get("agent_id"),
@@ -2382,7 +2528,7 @@ class Dispatcher:
             self._schedule_retry(
                 record, work_key, count, error_class, error_code
             )
-            self.save()
+            await self.save_async()
             safe_log(
                 "dispatch_publish_deferred",
                 agent_id=manifest.get("agent_id"),
@@ -2411,7 +2557,7 @@ class Dispatcher:
                 str(record["phase"]),
                 int(record.get("runner_attempts", 0) or 0),
             )
-        self.save()
+        await self.save_async()
         safe_log(
             "dispatch_complete" if kind == "reply" else "dispatch_poison_resolved",
             agent_id=manifest.get("agent_id"),
@@ -2451,11 +2597,11 @@ class Dispatcher:
                 self.record_failure(
                     agent_state, work_key, work, "permanent_ack_failure", 0
                 )
-                self.save()
+                await self.save_async()
                 return True
             self._schedule_retry(record, work_key, count, error_class, error_code)
             record["phase"] = "ack_pending"
-            self.save()
+            await self.save_async()
             safe_log(
                 "dispatch_ack_only_deferred",
                 agent_id=manifest.get("agent_id"),
@@ -2472,7 +2618,7 @@ class Dispatcher:
         record["completed_at"] = utc_now()
         self._clear_retry(record)
         attempts.pop(work_key, None)
-        self.save()
+        await self.save_async()
         safe_log(
             "dispatch_ack_only_complete",
             agent_id=manifest.get("agent_id"),
@@ -2496,7 +2642,7 @@ class Dispatcher:
         if record.get("phase") in TERMINAL_WORK_PHASES:
             return True
         if self.suppress_native_topic(record, work_key, attempts):
-            self.save()
+            await self.save_async()
             return True
         if not self._record_due(record):
             return False
@@ -2526,7 +2672,7 @@ class Dispatcher:
                 record["acked"] = True
                 record["acked_at"] = utc_now()
                 self._clear_retry(record)
-                self.save()
+                await self.save_async()
             except Exception as exc:
                 count = int(record.get("ack_attempts", 0) or 0) + 1
                 record["ack_attempts"] = count
@@ -2538,12 +2684,12 @@ class Dispatcher:
                     self.record_failure(
                         agent_state, work_key, work, "permanent_ack_failure", 0
                     )
-                    self.save()
+                    await self.save_async()
                     return True
                 self._schedule_retry(
                     record, work_key, count, error_class, error_code
                 )
-                self.save()
+                await self.save_async()
                 safe_log(
                     "dispatch_ack_deferred",
                     agent_id=manifest.get("agent_id"),
@@ -2597,7 +2743,7 @@ class Dispatcher:
                     ),
                 )
                 self._clear_retry(record)
-                self.save()
+                await self.save_async()
                 return await self._publish_frozen_record(
                     session,
                     manifest,
@@ -2608,7 +2754,7 @@ class Dispatcher:
                     record,
                 )
             self._schedule_retry(record, work_key, count, error_class, error_code)
-            self.save()
+            await self.save_async()
             return False
 
         self.freeze_request(
@@ -2622,7 +2768,7 @@ class Dispatcher:
             ),
         )
         self._clear_retry(record)
-        self.save()
+        await self.save_async()
         return await self._publish_frozen_record(
             session, manifest, work, work_key, agent_state, attempts, record
         )
@@ -2664,14 +2810,14 @@ class Dispatcher:
                     error_code=type(exc).__name__,
                 )
                 newest = max(newest, item_cursor)
-                self.checkpoint_agent(
+                await self.checkpoint_agent_async(
                     agent_state, handled, stream="message", cursor=newest
                 )
                 continue
             work_key = f"message:{work['dispatch_id']}"
             if work_key in handled_set:
                 newest = max(newest, item_cursor)
-                self.checkpoint_agent(
+                await self.checkpoint_agent_async(
                     agent_state, handled, stream="message", cursor=newest
                 )
                 continue
@@ -2680,7 +2826,9 @@ class Dispatcher:
                 self.suppress_native_topic(record, work_key, attempts)
                 self._append_handled(handled, handled_set, work_key)
                 newest = max(newest, item_cursor)
-                self.checkpoint_agent(agent_state, handled, stream="message", cursor=newest)
+                await self.checkpoint_agent_async(
+                    agent_state, handled, stream="message", cursor=newest
+                )
                 continue
             sender = str(work["sender"])
             if sender.casefold() == agent_id.casefold():
@@ -2694,7 +2842,7 @@ class Dispatcher:
                 else:
                     self._append_handled(handled, handled_set, work_key)
                 newest = max(newest, item_cursor)
-                self.checkpoint_agent(
+                await self.checkpoint_agent_async(
                     agent_state, handled, stream="message", cursor=newest
                 )
                 continue
@@ -2710,7 +2858,7 @@ class Dispatcher:
                 else:
                     self._append_handled(handled, handled_set, work_key)
                 newest = max(newest, item_cursor)
-                self.checkpoint_agent(
+                await self.checkpoint_agent_async(
                     agent_state, handled, stream="message", cursor=newest
                 )
                 continue
@@ -2736,7 +2884,7 @@ class Dispatcher:
                     provenance=persisted_provenance or "reply_to_local_outbound",
                     ack_queued=bool(work.get("requires_ack")),
                 )
-                self.checkpoint_agent(
+                await self.checkpoint_agent_async(
                     agent_state, handled, stream="message", cursor=newest
                 )
                 continue
@@ -2744,7 +2892,7 @@ class Dispatcher:
             newest = max(newest, item_cursor)
             # The durable work record and ingestion cursor are one atomic state
             # checkpoint. Runner and event-poll failures cannot replay ingestion.
-            self.checkpoint_agent(
+            await self.checkpoint_agent_async(
                 agent_state, handled, stream="message", cursor=newest
             )
         return newest
@@ -2788,7 +2936,7 @@ class Dispatcher:
                     error_code=type(exc).__name__,
                 )
                 newest = max(newest, item_cursor)
-                self.checkpoint_agent(
+                await self.checkpoint_agent_async(
                     agent_state, handled, stream="event", cursor=newest
                 )
                 continue
@@ -2803,7 +2951,7 @@ class Dispatcher:
             )
             if not relevant or work_key in handled_set:
                 newest = max(newest, item_cursor)
-                self.checkpoint_agent(
+                await self.checkpoint_agent_async(
                     agent_state, handled, stream="event", cursor=newest
                 )
                 continue
@@ -2811,7 +2959,7 @@ class Dispatcher:
             if self.suppress_native_topic(record, work_key, attempts):
                 self._append_handled(handled, handled_set, work_key)
             newest = max(newest, item_cursor)
-            self.checkpoint_agent(
+            await self.checkpoint_agent_async(
                 agent_state, handled, stream="event", cursor=newest
             )
         return newest
@@ -2882,11 +3030,11 @@ class Dispatcher:
             if phase in TERMINAL_WORK_PHASES:
                 attempts.pop(work_key, None)
                 self._append_handled(handled, handled_set, work_key)
-                self.checkpoint_agent(agent_state, handled)
+                await self.checkpoint_agent_async(agent_state, handled)
                 continue
             if self.suppress_native_topic(record, work_key, attempts):
                 self._append_handled(handled, handled_set, work_key)
-                self.checkpoint_agent(agent_state, handled)
+                await self.checkpoint_agent_async(agent_state, handled)
                 continue
             thread_id = str(work.get("thread_id") or "")
             if not thread_id:
@@ -2912,7 +3060,7 @@ class Dispatcher:
                     and not self.thread_capacity(agent_state, thread_id)
                 ):
                     self.defer_for_thread_capacity(agent_state, record, thread_id)
-                    self.checkpoint_agent(agent_state, handled)
+                    await self.checkpoint_agent_async(agent_state, handled)
                     safe_log(
                         "dispatch_thread_deferred",
                         agent_id=manifest.get("agent_id"),
@@ -2943,7 +3091,7 @@ class Dispatcher:
                         f"dispatcher_{error_class}",
                         error_code,
                     )
-                    self.checkpoint_agent(agent_state, handled)
+                    await self.checkpoint_agent_async(agent_state, handled)
                     safe_log(
                         "dispatch_internal_deferred",
                         agent_id=manifest.get("agent_id"),
@@ -2956,11 +3104,11 @@ class Dispatcher:
                     return
                 if completed:
                     self._append_handled(handled, handled_set, work_key)
-                    self.checkpoint_agent(agent_state, handled)
+                    await self.checkpoint_agent_async(agent_state, handled)
                     continue
                 # Preserve order only inside this exact thread. Other thread
                 # workers continue independently while this work backs off.
-                self.checkpoint_agent(agent_state, handled)
+                await self.checkpoint_agent_async(agent_state, handled)
                 return
 
         if queues:
@@ -2970,7 +3118,7 @@ class Dispatcher:
                 for thread_id, entries in queues.items():
                     workers.create_task(process_thread(thread_id, entries))
         self._prune_work_records(agent_state)
-        self.checkpoint_agent(agent_state, handled)
+        await self.checkpoint_agent_async(agent_state, handled)
 
     async def process_agent(
         self, session: aiohttp.ClientSession, manifest: dict[str, Any]
@@ -3038,7 +3186,7 @@ class Dispatcher:
                     error_code,
                 )
                 poll_retries[stream_name] = retry
-                self.save()
+                await self.save_async()
                 safe_log(
                     "poll_stream_failed",
                     agent_id=agent_id,
@@ -3051,13 +3199,13 @@ class Dispatcher:
             else:
                 if stream_name in poll_retries:
                     poll_retries.pop(stream_name, None)
-                    self.save()
+                    await self.save_async()
 
         await self.process_pending(
             session, manifest, agent_state, handled, handled_set, attempts
         )
         agent_state["last_poll"] = utc_now()
-        self.checkpoint_agent(agent_state, handled)
+        await self.checkpoint_agent_async(agent_state, handled)
 
     async def run(self) -> None:
         safe_log("dispatcher_start", service_url=SERVICE_URL)

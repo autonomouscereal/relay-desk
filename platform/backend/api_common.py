@@ -108,7 +108,7 @@ async def readyz(request: web.Request) -> web.Response:
         return success(jsonable(row))
     except ApiError:
         raise
-    except (asyncpg.PostgresError, RuntimeError) as exc:
+    except (asyncpg.PostgresError, RuntimeError, TimeoutError, OSError) as exc:
         raise ApiError(
             503, "database_unavailable", "PostgreSQL readiness check failed"
         ) from exc

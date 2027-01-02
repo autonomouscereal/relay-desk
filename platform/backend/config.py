@@ -53,6 +53,8 @@ class Config:
     max_artifact_bytes: int = 8_388_608
     pool_min_size: int = 1
     pool_max_size: int = 10
+    command_timeout_seconds: int = 30
+    pool_acquire_timeout_seconds: int = 5
     presence_seconds: int = 45
     channel_message_rate_limit: int = 60
     channel_lock_timeout_ms: int = 3_000
@@ -90,6 +92,12 @@ class Config:
             ),
             pool_min_size=_integer("COORD_POOL_MIN_SIZE", 1, 1, 50),
             pool_max_size=_integer("COORD_POOL_MAX_SIZE", 10, 1, 100),
+            command_timeout_seconds=_integer(
+                "COORD_COMMAND_TIMEOUT_SECONDS", 30, 1, 300
+            ),
+            pool_acquire_timeout_seconds=_integer(
+                "COORD_POOL_ACQUIRE_TIMEOUT_SECONDS", 5, 1, 60
+            ),
             presence_seconds=_integer("COORD_PRESENCE_SECONDS", 45, 5, 3600),
             channel_message_rate_limit=_integer(
                 "COORD_CHANNEL_MESSAGE_RATE_LIMIT", 60, 1, 1000

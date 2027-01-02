@@ -211,5 +211,91 @@ class WatchdogTests(unittest.TestCase):
             self.child.stop()
 
 
+class ReadinessProbeAndObservabilityTests(unittest.TestCase):
+    def test_default_startup_grace_is_90_seconds(self):
+        self.assertEqual(supervisor.HEALTH_STARTUP_GRACE, 90)
+
+    def test_readiness_probe_requires_http_200_without_auth(self):
+        for status, expected_ready in ((200, True), (503, False), (504, False)):
+            with self.subTest(status=status), local_listener(
+                f"HTTP/1.1 {status} test\r\n".encode()
+            ) as (port, requests):
+                ready, reason = supervisor.probe_http_readiness("127.0.0.1", port, 0.2)
+                self.assertEqual(ready, expected_ready)
+                self.assertEqual(reason, f"http_{status}")
+                self.assertIn(b"GET /readyz HTTP/1.0", requests[0])
+                self.assertNotIn(b"Authorization", requests[0])
+
+    def test_readiness_probe_timeout(self):
+        with local_listener(None) as (port, _):
+            self.assertEqual(
+                supervisor.probe_http_readiness("127.0.0.1", port, 0.15),
+                (False, "TimeoutError"),
+            )
+
+    def test_readiness_backoff_logs_and_never_restarts_child(self):
+        now = [0.0]
+        with (
+            mock.patch.object(supervisor.time, "monotonic", side_effect=lambda: now[0]),
+            mock.patch.object(supervisor, "safe_log") as log,
+            mock.patch.object(supervisor, "probe_http_liveness", return_value=(True, "http_200")),
+            mock.patch.object(supervisor, "probe_http_readiness") as ready_probe,
+            mock.patch.object(supervisor, "HEALTH_STARTUP_GRACE", 90),
+            mock.patch.object(supervisor, "HEALTH_INTERVAL", 10),
+            mock.patch.object(supervisor, "READY_BASE_INTERVAL", 30),
+            mock.patch.object(supervisor, "READY_MAX_INTERVAL", 300),
+        ):
+            child = supervisor.Child("coordd", ["unused"], {}, monitor_http=True)
+            process = mock.Mock(pid=999, returncode=None)
+            process.poll.return_value = None
+            child.process = process
+            child.next_health_check = 90.0
+            child.next_ready_check = 90.0
+
+            ready_probe.side_effect = [
+                (False, "http_503"),
+                (False, "http_504"),
+                (False, "http_503"),
+                (False, "http_503"),
+                (False, "http_503"),
+                (False, "http_503"),
+                (True, "http_200"),
+            ]
+            expected_times = [90.0, 120.0, 180.0, 300.0, 540.0, 840.0, 1140.0]
+            for when in expected_times:
+                # Poll 1s earlier to verify backoff prevents premature re-probes.
+                now[0] = when - 1.0
+                child.poll_and_restart()
+                now[0] = when
+                child.poll_and_restart()
+
+            self.assertEqual(ready_probe.call_count, len(expected_times))
+            process.terminate.assert_not_called()
+            process.kill.assert_not_called()
+            self.assertEqual(child.health_failures, 0)
+            self.assertEqual(child.failures, 0)
+            self.assertEqual(child.ready_failures, 0)
+            self.assertEqual(child.next_ready_check, 1170.0)
+
+            events = [call.args[0] for call in log.call_args_list]
+            self.assertEqual(events.count("child_ready_failed"), 6)
+            self.assertEqual(events.count("child_ready_recovered"), 1)
+            backoffs = [
+                call.kwargs["next_check_seconds"]
+                for call in log.call_args_list
+                if call.args[0] == "child_ready_failed"
+            ]
+            self.assertEqual(backoffs, [30, 60, 120, 240, 300, 300])
+
+    def test_dispatcher_never_probes_readiness(self):
+        with mock.patch.object(supervisor, "probe_http_readiness") as ready_probe:
+            child = supervisor.Child("dispatcher", ["unused"], {}, monitor_http=False)
+            child.process = mock.Mock(pid=1, returncode=None)
+            child.process.poll.return_value = None
+            child.next_ready_check = 0.0
+            child.poll_and_restart()
+            ready_probe.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

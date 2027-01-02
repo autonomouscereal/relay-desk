@@ -41,9 +41,11 @@ LOG_MAX_BYTES = _bounded_env_integer(
 LOG_BACKUP_COUNT = _bounded_env_integer("RELAY_LOG_BACKUP_COUNT", 5, 1, 20)
 HEALTH_INTERVAL = _bounded_env_integer("RELAY_HEALTH_INTERVAL_SECONDS", 10, 2, 60)
 HEALTH_TIMEOUT = _bounded_env_integer("RELAY_HEALTH_TIMEOUT_SECONDS", 3, 1, 10)
-HEALTH_STARTUP_GRACE = _bounded_env_integer("RELAY_HEALTH_STARTUP_GRACE_SECONDS", 30, 5, 300)
+HEALTH_STARTUP_GRACE = _bounded_env_integer("RELAY_HEALTH_STARTUP_GRACE_SECONDS", 90, 5, 300)
 HEALTH_FAILURE_THRESHOLD = _bounded_env_integer("RELAY_HEALTH_FAILURE_THRESHOLD", 3, 2, 10)
 HEALTH_RESTART_COOLDOWN = _bounded_env_integer("RELAY_HEALTH_RESTART_COOLDOWN_SECONDS", 60, 30, 600)
+READY_BASE_INTERVAL = _bounded_env_integer("RELAY_READY_INTERVAL_SECONDS", 30, 5, 300)
+READY_MAX_INTERVAL = _bounded_env_integer("RELAY_READY_MAX_INTERVAL_SECONDS", 300, 30, 3600)
 SERVER_MANAGER_DIR = Path(
     os.getenv("SERVER_MANAGER_SKILL_DIR", str(Path.home() / ".agents" / "skills" / "server-manager"))
 )
@@ -203,30 +205,31 @@ def _rotate_log_file(path: Path) -> bool:
         return False
 
 
-def probe_http_liveness(host: str, port: int, timeout: float) -> tuple[bool, str]:
-    """Check the HTTP listener, without authentication or database readiness.
+def _probe_http_status(
+    host: str, port: int, path: str, timeout: float
+) -> tuple[int | None, str]:
+    """Read only a bounded HTTP status line using one total deadline.
 
-    Any HTTP status proves that the listener and event loop are responding.
-    Read only a bounded status line, using one deadline even if a peer drips
-    bytes slowly. Never follow redirects, use environment proxies, or read a
-    response body. The health route deliberately bypasses database reconnects.
+    Never follows redirects, uses environment proxies, sends credentials, or
+    reads a response body.
     """
 
     host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
     deadline = time.monotonic() + timeout
+    request_bytes = (
+        f"GET {path} HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+    ).encode("ascii")
 
     def remaining() -> float:
         value = deadline - time.monotonic()
         if value <= 0:
-            raise TimeoutError("liveness deadline expired")
+            raise TimeoutError("probe deadline expired")
         return value
 
     try:
         with socket.create_connection((host, port), timeout=remaining()) as connection:
             connection.settimeout(remaining())
-            connection.sendall(
-                b"GET /healthz HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n"
-            )
+            connection.sendall(request_bytes)
             line = bytearray()
             while len(line) < 4096 and b"\n" not in line:
                 connection.settimeout(remaining())
@@ -235,7 +238,7 @@ def probe_http_liveness(host: str, port: int, timeout: float) -> tuple[bool, str
                     break
                 line.extend(chunk)
             if b"\n" not in line:
-                return False, "invalid_http_status"
+                return None, "invalid_http_status"
             fields = bytes(line).split(b"\n", 1)[0].split()
             if (
                 len(fields) >= 2
@@ -244,11 +247,30 @@ def probe_http_liveness(host: str, port: int, timeout: float) -> tuple[bool, str
                 and fields[1].isdigit()
                 and 100 <= int(fields[1]) <= 599
             ):
-                return True, "http_" + fields[1].decode("ascii")
-            return False, "invalid_http_status"
+                status = int(fields[1])
+                return status, "http_" + fields[1].decode("ascii")
+            return None, "invalid_http_status"
     except OSError as exc:
         # Exception text may contain addresses or other environment details.
-        return False, type(exc).__name__
+        return None, type(exc).__name__
+
+
+def probe_http_liveness(host: str, port: int, timeout: float) -> tuple[bool, str]:
+    """Check the HTTP listener, without authentication or database readiness.
+
+    Any HTTP status proves that the listener and event loop are responding.
+    The health route deliberately bypasses database reconnects.
+    """
+
+    status, reason = _probe_http_status(host, port, "/healthz", timeout)
+    return status is not None, reason
+
+
+def probe_http_readiness(host: str, port: int, timeout: float) -> tuple[bool, str]:
+    """Observability-only /readyz check; never drives restarts."""
+
+    status, reason = _probe_http_status(host, port, "/readyz", timeout)
+    return status == 200, reason
 
 
 class Child:
@@ -267,6 +289,8 @@ class Child:
         self.started_at = 0.0
         self.next_health_check = 0.0
         self.health_failures = 0
+        self.next_ready_check: float | None = None
+        self.ready_failures = 0
 
     def start(self) -> None:
         LOG_ROOT.mkdir(parents=True, exist_ok=True)
@@ -285,7 +309,9 @@ class Child:
         )
         self.started_at = time.monotonic()
         self.health_failures = 0
+        self.ready_failures = 0
         self.next_health_check = self.started_at + HEALTH_STARTUP_GRACE
+        self.next_ready_check = self.started_at + HEALTH_STARTUP_GRACE
         safe_log("child_started", name=self.name, pid=self.process.pid)
 
     def check_liveness(self) -> None:
@@ -324,6 +350,41 @@ class Child:
             HEALTH_RESTART_COOLDOWN, min(60.0, 2.0 ** min(self.failures, 6))
         )
 
+    def check_readiness(self) -> None:
+        """Observability-only /readyz probe; never terminates or restarts the child."""
+        if (
+            not self.monitor_http
+            or self.process is None
+            or self.next_ready_check is None
+            or time.monotonic() < self.next_ready_check
+        ):
+            return
+        ready, reason = probe_http_readiness(
+            self.environment.get("COORD_HOST", "127.0.0.1"),
+            int(self.environment.get("COORD_PORT", "27831")),
+            HEALTH_TIMEOUT,
+        )
+        if ready:
+            if self.ready_failures:
+                safe_log("child_ready_recovered", name=self.name)
+            self.ready_failures = 0
+            self.next_ready_check = time.monotonic() + READY_BASE_INTERVAL
+            return
+        self.ready_failures += 1
+        max_interval = max(READY_BASE_INTERVAL, READY_MAX_INTERVAL)
+        backoff = min(
+            max_interval,
+            READY_BASE_INTERVAL * (2 ** min(self.ready_failures - 1, 10)),
+        )
+        self.next_ready_check = time.monotonic() + backoff
+        safe_log(
+            "child_ready_failed",
+            name=self.name,
+            failures=self.ready_failures,
+            reason=reason,
+            next_check_seconds=backoff,
+        )
+
     def poll_and_restart(self) -> None:
         if self.process is None:
             if time.monotonic() >= self.next_start:
@@ -335,6 +396,8 @@ class Child:
             if time.monotonic() - self.started_at >= 60.0:
                 self.failures = 0
             self.check_liveness()
+            if self.process is not None:
+                self.check_readiness()
             return
         safe_log("child_exited", name=self.name, returncode=code)
         if self.log_handle:

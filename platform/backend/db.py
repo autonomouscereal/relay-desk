@@ -101,6 +101,22 @@ def recompute_event_hash(event: Any) -> str:
     ).hexdigest()
 
 
+class _PoolAcquireProxy:
+    """Apply the configured default acquire timeout to pool.acquire() calls."""
+
+    def __init__(self, pool: asyncpg.Pool, default_timeout: float) -> None:
+        self._pool = pool
+        self._default_timeout = default_timeout
+
+    def acquire(self, *, timeout: float | None = None):
+        return self._pool.acquire(
+            timeout=self._default_timeout if timeout is None else timeout
+        )
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._pool, name)
+
+
 class Database:
     def __init__(self, config: Config) -> None:
         self.config = config
@@ -117,7 +133,8 @@ class Database:
                 dsn=self.config.database_dsn,
                 min_size=self.config.pool_min_size,
                 max_size=self.config.pool_max_size,
-                command_timeout=30,
+                timeout=self.config.pool_acquire_timeout_seconds,
+                command_timeout=self.config.command_timeout_seconds,
                 init=_configure_connection,
             )
 
@@ -126,10 +143,20 @@ class Database:
             await self.pool.close()
             self.pool = None
 
+    def acquire(self, *, timeout: float | None = None):
+        effective = (
+            self.config.pool_acquire_timeout_seconds
+            if timeout is None
+            else timeout
+        )
+        return self.require_pool().acquire(timeout=effective)
+
     def require_pool(self) -> asyncpg.Pool:
         if self.pool is None:
             raise asyncpg.PostgresConnectionError("database pool is not initialized")
-        return self.pool
+        return _PoolAcquireProxy(  # type: ignore[return-value]
+            self.pool, self.config.pool_acquire_timeout_seconds
+        )
 
 
 async def apply_migrations(dsn: str, migrations_dir: Path) -> list[str]:

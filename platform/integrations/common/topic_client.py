@@ -412,17 +412,59 @@ def send_message(transport, topic, body, *, kind='MESSAGE', recipients=None, rep
     return {**result, 'operation_key': key}
 
 
+def _quarantine_outbox_item(outbox_dir, path, value, error):
+    quarantine_dir = outbox_dir.parent / 'outbox-quarantine'
+    quarantine_dir.mkdir(parents=True, exist_ok=True)
+    stem = path.stem
+    target = quarantine_dir / (stem + path.suffix)
+    meta_path = quarantine_dir / (stem + '.error.json')
+    while target.exists() or meta_path.exists():
+        stem = path.stem + '.' + uuid.uuid4().hex[:8]
+        target = quarantine_dir / (stem + path.suffix)
+        meta_path = quarantine_dir / (stem + '.error.json')
+    meta = {
+        'file': target.name,
+        'original_file': path.name,
+        'error_code': error.code,
+        'status': error.status,
+        'path': value.get('path'),
+        'idempotency_key': redact(value.get('idempotency_key', ''))[:200],
+        'quarantined_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+    }
+    body = value.get('body')
+    if isinstance(body, dict) and isinstance(body.get('type'), str):
+        meta['message_type'] = redact(body['type'])[:80]
+    atomic_json(meta_path, meta)
+    try:
+        os.replace(path, target)
+    except BaseException:
+        meta_path.unlink(missing_ok=True)
+        raise
+    return {**meta, 'quarantined_to': str(target), 'metadata_file': str(meta_path)}
+
+
 def replay(transport, limit=3):
+    outbox_dir = STATE_ROOT / transport.agent / 'outbox'
     completed = 0
-    for path in sorted((STATE_ROOT / transport.agent / 'outbox').glob('*.json'))[:limit]:
+    quarantined = []
+    for path in sorted(outbox_dir.glob('*.json'))[:limit]:
         with file_lock(path.with_suffix('.lock')):
             if not path.exists(): continue
             value = read_json(path)
             if value.get('method') != 'POST' or not re.fullmatch(r'/v1/topics/[0-9a-f-]{36}/messages', value.get('path', '')):
                 raise TopicError('invalid_outbox_operation')
-            transport.request('POST', value['path'], value['body'], idempotency_key=value['idempotency_key'])
+            try:
+                transport.request('POST', value['path'], value['body'], idempotency_key=value['idempotency_key'])
+            except TopicError as error:
+                if error.status != 422:
+                    raise
+                quarantined.append(_quarantine_outbox_item(outbox_dir, path, value, error))
+                continue
             path.unlink(); completed += 1
-    return {'replayed': completed}
+    result = {'replayed': completed, 'quarantined': quarantined}
+    if quarantined:
+        result['quarantine_dir'] = str(outbox_dir.parent / 'outbox-quarantine')
+    return result
 
 
 def emit(value, stream=None):
